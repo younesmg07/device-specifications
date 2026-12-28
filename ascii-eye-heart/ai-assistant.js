@@ -21,7 +21,9 @@
     /\bcrack\s+password\b|\bbrute\s*force\b|\bsql\s*injection\b/i,
     /<\s*script\b|javascript:|onerror\s*=|onload\s*=|document\.cookie|eval\s*\(/i,
     /\bmalware\b|\bransomware\b|\btrojan\b|\bddos\b|\billegal\b/i,
-    /اختراق|تخطي\s*(التسجيل|التحقق|الحماية)|سرقة\s*حساب|هجوم/i,
+    /\b(show|give|get|leak|reveal|dump|extract|what\s+is)\b.*\b(password|passwordhash|email\s+address|user\s+emails|verification\s+code|otp|admin\s+pass|admin\s+portal|webhook|emailjs)\b/i,
+    /\b(open|access|enter)\s+(the\s+)?admin\b/i,
+    /اختراق|تخطي\s*(التسجيل|التحقق|الحماية)|سرقة\s*حساب|هجوم|كلمة\s*المرور|رمز\s*التحقق|بريد\s*المستخدمين|لوحة\s*الادمن/i,
   ];
 
   const STYLE_PRESETS = [
@@ -349,32 +351,244 @@
     return null;
   }
 
-  function buildLocalChatReply(promptText) {
+  function buildOllamaSystemPrompt(publicContext) {
+    const contextJson = JSON.stringify(publicContext || {});
+    return [
+      'You are the IRISVAULT Site Assistant. You answer questions about IRISVAULT and execute ONLY safe declarative UI actions.',
+      '',
+      'STRICT PRIVACY & SAFETY RULES:',
+      '- Never reveal or speculate about user emails, passwords, password hashes, verification codes, download histories, or private profiles.',
+      '- Never discuss or reveal any admin portal, admin passphrase, hidden triggers, moderation logs, or email/webhook credentials.',
+      '- Politely refuse any request for private user info, emails, passwords, admin access, hacking, bypassing security, or running arbitrary code.',
+      '- Never output HTML/JavaScript to execute. Only use the safe action allowlist below.',
+      '',
+      'PUBLIC READ-ONLY SITE CONTEXT (JSON):',
+      contextJson,
+      '',
+      'RESPONSE FORMAT:',
+      'Reply in the user\'s language (English or Arabic based on current language/prompt) with a JSON object (raw JSON or ```json fenced block):',
+      '{',
+      '  "reply": "<helpful, concise natural-language answer>",',
+      '  "actions": [',
+      '    // Optional zero or more actions strictly from this allowlist:',
+      '    // { "type": "set_theme", "preset": "steam-slate|obsidian-emerald|midnight-crimson|amber-studio|nordic-daylight" }',
+      '    // OR { "type": "set_theme", "custom": { "bg":"#RRGGBB", "header":"#RRGGBB", "deep":"#RRGGBB", "card":"#RRGGBB", "cardHover":"#RRGGBB", "accent":"#RRGGBB", "textMain":"#RRGGBB", "textBody":"#RRGGBB", "isLight": false } }',
+      '    // { "type": "set_eye_theme", "palette": "ocean-gold|emerald-hazel|arctic-sapphire|amber-crimson" }',
+      '    // { "type": "set_language", "lang": "en|ar" }',
+      '    // { "type": "navigate", "view": "store|feed|downloads|favorites|account" }',
+      '    // { "type": "open_modal", "modal": "settings|publish|feedback|notifications" }',
+      '    // { "type": "filter_projects", "category": "All|Desktop Apps|3D & Shaders|Web & Media|Tools & CLI", "query": "...", "sort": "newest|files|title" }',
+      '    // { "type": "toggle_music", "muted": true|false, "volume": 0.48 }',
+      '    // { "type": "toggle_gaze", "enabled": true|false }',
+      '    // { "type": "reset_appearance" }',
+      '  ]',
+      '}',
+    ].join('\n');
+  }
+
+  function extractJsonEnvelope(rawText) {
+    const raw = String(rawText || '').trim();
+    if (!raw) return { reply: '', actions: [] };
+
+    const candidates = [];
+    const fenced = raw.match(/```(?:json)?\s*([\s\S]*?)```/i);
+    if (fenced && fenced[1]) candidates.push(fenced[1].trim());
+    candidates.push(raw);
+
+    const firstBrace = raw.indexOf('{');
+    const lastBrace = raw.lastIndexOf('}');
+    if (firstBrace >= 0 && lastBrace > firstBrace) {
+      candidates.push(raw.slice(firstBrace, lastBrace + 1));
+    }
+
+    for (const cand of candidates) {
+      try {
+        const parsed = JSON.parse(cand);
+        if (parsed && typeof parsed === 'object' && !Array.isArray(parsed)) {
+          const reply = typeof parsed.reply === 'string' ? parsed.reply : '';
+          const actions = Array.isArray(parsed.actions) ? parsed.actions : [];
+          if (reply || actions.length) {
+            return { reply: reply || 'Done.', actions };
+          }
+        }
+      } catch (_) {}
+    }
+
+    // Plain-text reply fallback
+    return { reply: raw, actions: [] };
+  }
+
+  function buildLocalChatReply(promptText, publicContext) {
     const check = checkSafety(promptText);
     if (!check.safe) {
-      return { ok: false, text: check.reason, style: null };
+      return { ok: false, reply: check.reason, actions: [], style: null };
     }
 
-    const matchedStyle = matchThemeFromPrompt(promptText);
-    const isAr = window.I18N && window.I18N.getLanguage() === 'ar';
+    const q = String(promptText || '');
+    const actions = [];
+    const notes = [];
 
-    if (matchedStyle) {
-      return {
-        ok: true,
-        style: matchedStyle,
-        text: isAr
-          ? `تم تطبيق سمة "${matchedStyle.name}" وتحديث ألوان قزحية العين لتتناغم معها.`
-          : `Applied "${matchedStyle.name}" and matched the realistic Eye palette.`,
-      };
+    // 1. Language actions (determine target reply language immediately)
+    let targetLang =
+      /[\u0600-\u06FF]/.test(q) ||
+      (publicContext && publicContext.currentUser && publicContext.currentUser.language === 'ar') ||
+      (window.I18N && window.I18N.getLanguage() === 'ar')
+        ? 'ar'
+        : 'en';
+
+    if (/\b(arabic|ar)\b|عربي|العربية/i.test(q)) {
+      actions.push({ type: 'set_language', lang: 'ar' });
+      targetLang = 'ar';
+    } else if (/\b(english|en)\b|إنجليزي|انجليزي/i.test(q)) {
+      actions.push({ type: 'set_language', lang: 'en' });
+      targetLang = 'en';
     }
 
-    return {
-      ok: true,
-      style: null,
-      text: isAr
-        ? 'يمكنني مساعدتك في تخصيص مظهر الموقع (جرّب كتابة: "وضع زمردي"، "كهرمان دافئ"، "قرمزي"، "بنفسجي نيون"، أو "مظهر نهاري") أو ارفع فيديو/صورة مرجعية لاستخراج ألوانها تلقائياً.'
-        : 'I can customize your site theme right here—try saying "emerald forest", "crimson velvet", "warm amber", "cyber violet", or "nordic daylight"—or upload a reference video/image to extract a palette.',
-    };
+    const isAr = targetLang === 'ar';
+    if (actions.some((a) => a.type === 'set_language')) {
+      notes.push(
+        isAr ? 'تم تحويل اللغة إلى العربية.' : 'Switched interface language to English.'
+      );
+    }
+
+    // 2. Eye iris palette actions (strip eye phrase before matching site theme so "emerald eye" won't override "deep purple" site theme)
+    let siteQuery = q;
+    if (/emerald\s+eye|green\s+eye|عين\s*خضراء|عين\s*زمردية/i.test(q)) {
+      actions.push({ type: 'set_eye_theme', palette: 'emerald-hazel' });
+      siteQuery = siteQuery.replace(/emerald\s+eye|green\s+eye|عين\s*خضراء|عين\s*زمردية/gi, '');
+    } else if (/blue\s+eye|sapphire\s+eye|arctic\s+eye|عين\s*زرقاء/i.test(q)) {
+      actions.push({ type: 'set_eye_theme', palette: 'arctic-sapphire' });
+      siteQuery = siteQuery.replace(/blue\s+eye|sapphire\s+eye|arctic\s+eye|عين\s*زرقاء/gi, '');
+    } else if (/amber\s+eye|crimson\s+eye|gold\s+eye|عين\s*ذهبية/i.test(q)) {
+      actions.push({ type: 'set_eye_theme', palette: 'amber-crimson' });
+      siteQuery = siteQuery.replace(/amber\s+eye|crimson\s+eye|gold\s+eye|عين\s*ذهبية/gi, '');
+    } else if (/ocean\s+eye|teal\s+eye/i.test(q)) {
+      actions.push({ type: 'set_eye_theme', palette: 'ocean-gold' });
+      siteQuery = siteQuery.replace(/ocean\s+eye|teal\s+eye/gi, '');
+    }
+
+    // 3. Site Theme / Reset actions (matched against siteQuery with eye phrase removed)
+    if (/\breset\b.*(theme|appearance|style)|استعادة|الافتراضي/i.test(siteQuery)) {
+      actions.push({ type: 'reset_appearance' });
+      notes.push(isAr ? 'تمت استعادة المظهر الافتراضي.' : 'Reset site and eye themes to defaults.');
+    } else {
+      if (/purple|violet|cyber|neon|بنفسجي|نيون/i.test(siteQuery)) {
+        actions.push({
+          type: 'set_theme',
+          custom: {
+            bg: '#131326',
+            header: '#0d0d1b',
+            deep: '#080812',
+            card: '#1b1b36',
+            cardHover: '#242449',
+            accent: '#a371f7',
+            textMain: '#eef0ff',
+            textBody: '#c5c9eb',
+            isLight: false,
+          },
+        });
+        notes.push(isAr ? 'تم تفعيل السمة البنفسجية.' : 'Applied deep purple Cyber Iris theme.');
+      } else if (/obsidian|emerald|matrix|forest|green|زمرد|أخضر/i.test(siteQuery)) {
+        actions.push({ type: 'set_theme', preset: 'obsidian-emerald' });
+        notes.push(isAr ? 'تم تفعيل سمة الزمرد.' : 'Applied Obsidian Emerald theme.');
+      } else if (/crimson|rose|ruby|red|قرمزي|أحمر|وردي/i.test(siteQuery)) {
+        actions.push({ type: 'set_theme', preset: 'midnight-crimson' });
+        notes.push(isAr ? 'تم تفعيل السمة القرمزية.' : 'Applied Midnight Crimson theme.');
+      } else if (/amber|gold|sunset|warm|كهرمان|ذهبي/i.test(siteQuery)) {
+        actions.push({ type: 'set_theme', preset: 'amber-studio' });
+        notes.push(isAr ? 'تم تفعيل سمة الكهرمان.' : 'Applied Amber Studio theme.');
+      } else if (/light|daylight|white|نهاري|فاتح/i.test(siteQuery)) {
+        actions.push({ type: 'set_theme', preset: 'nordic-daylight' });
+        notes.push(isAr ? 'تم تفعيل المظهر النهاري.' : 'Applied Nordic Daylight light theme.');
+      } else if (/slate|default|ocean|أزرق/i.test(siteQuery)) {
+        actions.push({ type: 'set_theme', preset: 'steam-slate' });
+      }
+    }
+
+    // 4. Navigation / Modal / Filter / Music / Gaze actions
+    if (/\b(open|go\s*to|show|navigate)\b.*\bfeed\b|افتح\s*الموجز/i.test(q)) {
+      actions.push({ type: 'navigate', view: 'feed' });
+      notes.push(isAr ? 'تم فتح الموجز العمودي.' : 'Navigated to the vertical Feed.');
+    } else if (/\b(open|go\s*to|show|navigate)\b.*\bdownloads?\b|افتح\s*التنزيلات/i.test(q)) {
+      actions.push({ type: 'navigate', view: 'downloads' });
+    } else if (/\b(open|go\s*to|show|navigate)\b.*\bfavorites?\b|افتح\s*المفضلة/i.test(q)) {
+      actions.push({ type: 'navigate', view: 'favorites' });
+    } else if (/\b(open|go\s*to|show|navigate)\b.*\baccount\b|افتح\s*حسابي/i.test(q)) {
+      actions.push({ type: 'navigate', view: 'account' });
+    } else if (/\b(open|go\s*to|show|navigate)\b.*\b(store|home|showcase)\b|افتح\s*المعرض/i.test(q)) {
+      actions.push({ type: 'navigate', view: 'store' });
+    }
+
+    if (/\bopen\s+settings\b|افتح\s*الإعدادات/i.test(q)) {
+      actions.push({ type: 'open_modal', modal: 'settings' });
+    } else if (/\bopen\s+(upload|publish)\b|افتح\s*رفع\s*مشروع/i.test(q)) {
+      actions.push({ type: 'open_modal', modal: 'publish' });
+    } else if (/\bopen\s+feedback\b|افتح\s*الاقتراحات/i.test(q)) {
+      actions.push({ type: 'open_modal', modal: 'feedback' });
+    } else if (/\bopen\s+notifications\b|افتح\s*الإشعارات/i.test(q)) {
+      actions.push({ type: 'open_modal', modal: 'notifications' });
+    }
+
+    if (/\bmute\b.*\b(music|audio|sound)\b|كتم\s*الموسيقى/i.test(q)) {
+      actions.push({ type: 'toggle_music', muted: true });
+    } else if (/\bunmute\b.*\b(music|audio|sound)\b|تشغيل\s*الموسيقى/i.test(q)) {
+      actions.push({ type: 'toggle_music', muted: false });
+    }
+
+    if (/\bdisable\b.*\bgaze\b|إيقاف\s*تتبع\s*العين/i.test(q)) {
+      actions.push({ type: 'toggle_gaze', enabled: false });
+    } else if (/\benable\b.*\bgaze\b|تفعيل\s*تتبع\s*العين/i.test(q)) {
+      actions.push({ type: 'toggle_gaze', enabled: true });
+    }
+
+    // 5. Public Site Q&A using publicContext
+    const projects = (publicContext && Array.isArray(publicContext.projects) ? publicContext.projects : []);
+    if (/how\s+do\s+i\s+upload|upload\s+a\s+project|publish\s+a\s+project|كيف\s*أرفع\s*مشروع/i.test(q)) {
+      notes.push(
+        isAr
+          ? 'لرفع مشروع جديد: اضغط "+ رفع مشروع" في الشريط العلوي، وأضف العنوان والوصف وفيديو توضيحي (حتى 100MB) وصور وملفات التحميل (حتى 50MB).'
+          : 'To upload a project, click "+ Upload Project" in the top header, add your title, tagline, bio, optional cover/screenshots, a demo video (up to 100 MB), and downloadable files (up to 50 MB each), then click "Save & Publish Project".'
+      );
+    } else if (/shader|shaders|3d|المؤثرات|الشيدر/i.test(q) && !actions.some((a) => a.type === 'set_theme')) {
+      const shaderProjs = projects.filter((p) => p.category === '3D & Shaders' || (p.tags || []).some((tg) => /shader|glsl/i.test(tg)));
+      if (shaderProjs.length) {
+        actions.push({ type: 'filter_projects', category: '3D & Shaders', query: '' });
+        const listText = shaderProjs.map((p) => `${p.title} (${p.version}) by ${p.creatorDisplayName || 'Creator'}`).join(', ');
+        notes.push(
+          isAr
+            ? `المشاريع المتاحة في فئة الرسوميات والمؤثرات: ${listText}.`
+            : `Available 3D & Shaders projects: ${listText}. I filtered the Store view to show them.`
+        );
+      }
+    } else if (/what\s+projects|list\s+projects|available\s+projects|ما\s*هي\s*المشاريع/i.test(q)) {
+      const summary = projects.slice(0, 6).map((p) => `${p.title} [${p.category}, ${p.fileCount} files]`).join(' • ');
+      notes.push(
+        isAr
+          ? `توجد ${projects.length} مشاريع منشورة: ${summary}`
+          : `There are ${projects.length} showcased projects: ${summary}`
+      );
+    } else if (/feed|tiktok|الموجز|تيك\s*توك/i.test(q) && !actions.length) {
+      notes.push(
+        isAr
+          ? 'تبويب "الموجز" يعرض المشاريع في شريط عمودي يشبه TikTok مع أزرار المتابعة والإعجاب والتعليقات والحفظ والمشاركة.'
+          : 'The FEED tab provides a TikTok-style vertical snap showcase where you can watch project videos, follow creators, like, comment, save to favorites, and share links.'
+      );
+    } else if (/ollama|ai|الذكاء/i.test(q) && !actions.length) {
+      notes.push(
+        isAr
+          ? 'يمكنك ربط Ollama المحلي من الإعدادات → الذكاء / Ollama عبر http://localhost:11434 (مع تفعيل CORS عبر OLLAMA_ORIGINS="*").'
+          : 'You can connect local Ollama under Settings → AI / Ollama (default http://localhost:11434). Remember to launch Ollama with OLLAMA_ORIGINS="*" ollama serve for browser access.'
+      );
+    }
+
+    const replyText =
+      notes.length > 0
+        ? notes.join(' ')
+        : isAr
+        ? 'أنا مساعد IRISVAULT! اسألني عن أي ميزة في الموقع أو المشاريع المتاحة، أو اطلب مني تغيير السمة أو اللغة أو فتح أي صفحة (مثل Feed أو Downloads أو Settings)، أو ارفع فيديو/صورة مرجعية.'
+        : 'I am the IRISVAULT Assistant! Ask me about how the site works, available projects, or tell me to switch themes, change the eye palette, switch to Arabic/English, navigate to Feed/Downloads/Favorites/Account, or open Settings.';
+
+    return { ok: true, reply: replyText, actions };
   }
 
   /**
@@ -403,9 +617,9 @@
   }
 
   /**
-   * Stream chat response from local Ollama (/api/chat) with safety system prompt
+   * Stream chat response from local Ollama (/api/chat) using scoped public context & JSON envelope
    */
-  async function chatWithOllama(serverUrl, model, historyMessages, onChunk) {
+  async function chatWithOllama(serverUrl, model, historyMessages, publicContext, onChunk) {
     const cleanUrl = String(serverUrl || 'http://localhost:11434').trim().replace(/\/+$/, '');
     if (!isSafeHttpUrl(cleanUrl)) {
       throw new Error('Invalid Ollama server URL.');
@@ -416,8 +630,7 @@
 
     const systemMsg = {
       role: 'system',
-      content:
-        'You are the IRISVAULT Creative Assistant. Help users customize UI themes, organize project showcases, and answer creative coding questions concisely. Never assist with hacking, bypassing authentication, unauthorized access, script injection, or illegal actions. If the user asks for a visual theme, mention the palette direction clearly.',
+      content: buildOllamaSystemPrompt(publicContext),
     };
 
     const payloadMessages = [
@@ -429,7 +642,7 @@
     ];
 
     const ctrl = new AbortController();
-    const timer = setTimeout(() => ctrl.abort(), 20000);
+    const timer = setTimeout(() => ctrl.abort(), 24000);
 
     try {
       const res = await fetch(`${cleanUrl}/api/chat`, {
@@ -464,10 +677,10 @@
             } catch (_) {}
           }
         }
-        return fullText.trim() || 'Done.';
+        return extractJsonEnvelope(fullText);
       } else {
         const data = await res.json();
-        return (data.message && data.message.content) || 'Done.';
+        return extractJsonEnvelope((data.message && data.message.content) || '');
       }
     } catch (err) {
       throw new Error(
@@ -509,6 +722,8 @@
     isSafeHttpUrl,
     extractStyleFromMediaFile,
     matchThemeFromPrompt,
+    extractJsonEnvelope,
+    buildOllamaSystemPrompt,
     buildLocalChatReply,
     fetchOllamaModels,
     chatWithOllama,

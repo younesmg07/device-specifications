@@ -2094,7 +2094,205 @@
     setTimeout(() => (aiSettingsMsg.textContent = ''), 2500);
   });
 
-  // ==================== AI CHAT & APPEARANCE MODAL ====================
+  // ==================== AI CHAT & SAFE COMMAND ENGINE ====================
+  const AI_PRESET_THEMES = new Set(['steam-slate', 'obsidian-emerald', 'midnight-crimson', 'amber-studio', 'nordic-daylight']);
+  const AI_EYE_PALETTES = new Set(['ocean-gold', 'emerald-hazel', 'arctic-sapphire', 'amber-crimson']);
+  const AI_LANGS = new Set(['ar', 'en']);
+  const AI_VIEWS = new Set(['store', 'feed', 'downloads', 'favorites', 'account']);
+  const AI_MODALS = new Set(['settings', 'publish', 'feedback', 'notifications']);
+  const AI_CATEGORIES = new Set(['All', 'Desktop Apps', '3D & Shaders', 'Web & Media', 'Tools & CLI']);
+  const AI_SORTS = new Set(['newest', 'files', 'title']);
+  const STRICT_HEX_RE = /^#[0-9a-fA-F]{6}$/;
+
+  function buildPublicAiContext() {
+    const userSettings = currentUser && currentUser.settings ? currentUser.settings : {};
+    return {
+      site: {
+        name: 'IRISVAULT',
+        pages: ['store', 'feed', 'downloads', 'favorites', 'account'],
+        features: [
+          'Store showcase with featured carousel, category filters, and project detail views',
+          'TikTok-style vertical Feed with video playback, follow, likes, comments, favorites, and share',
+          'Downloads Center with project file downloads',
+          'Favorites saved list',
+          'Personal Account page with past projects and creator follower counts',
+          'Standalone Settings modal (Profile, Appearance & Eye, Audio, Security, Language AR/EN, AI / Ollama)',
+          'Upload Project modal (cover image, demo video, gallery, files, bio)',
+          'Feedback modal and Notifications bell',
+        ],
+        availableThemes: Array.from(AI_PRESET_THEMES),
+        availableEyePalettes: Array.from(AI_EYE_PALETTES),
+        availableCategories: Array.from(AI_CATEGORIES),
+      },
+      projects: projects.slice(0, 30).map((p) => {
+        const owner = users.find((u) => u.id === p.ownerId);
+        return {
+          title: p.title,
+          category: p.category,
+          version: p.version || 'v1.0',
+          tags: Array.isArray(p.tags) ? p.tags.slice(0, 6) : [],
+          caption: p.caption,
+          creatorDisplayName: owner ? owner.displayName : (p.ownerName || 'Creator'),
+          creatorUsername: owner ? owner.username : 'creator',
+          fileCount: Array.isArray(p.files) ? p.files.length : 0,
+        };
+      }),
+      currentUser: {
+        displayName: currentUser ? currentUser.displayName : 'Guest',
+        language: getLanguage(),
+        siteTheme: userSettings.customTheme ? 'custom-ai' : (userSettings.siteTheme || 'steam-slate'),
+        eyeTheme: userSettings.eyeTheme || 'ocean-gold',
+        musicMuted: Boolean(music.muted),
+        activeView: currentView,
+      },
+    };
+  }
+
+  function validateCustomThemeObj(raw) {
+    if (!raw || typeof raw !== 'object' || Array.isArray(raw)) return null;
+    const keys = ['bg', 'header', 'deep', 'card', 'cardHover', 'accent', 'textMain', 'textBody'];
+    const out = {};
+    for (const k of keys) {
+      if (typeof raw[k] !== 'string' || !STRICT_HEX_RE.test(raw[k].trim())) return null;
+      out[k] = safeHexColor(raw[k].trim(), '#101824');
+    }
+    out.isLight = Boolean(raw.isLight);
+    return out;
+  }
+
+  async function executeSafeAiActions(actions) {
+    if (!Array.isArray(actions)) return [];
+    const chips = [];
+
+    for (const act of actions.slice(0, 8)) {
+      if (!act || typeof act !== 'object' || typeof act.type !== 'string') continue;
+
+      if (act.type === 'set_theme') {
+        if (typeof act.preset === 'string' && AI_PRESET_THEMES.has(act.preset)) {
+          applySiteTheme(act.preset, null);
+          if (currentUser) {
+            currentUser.settings = currentUser.settings || {};
+            currentUser.settings.siteTheme = act.preset;
+            currentUser.settings.customTheme = null;
+            await db.saveUser(currentUser);
+            if (!settingsModal.hidden) populateSettingsForms();
+          }
+          chips.push(`✓ Theme: ${act.preset}`);
+        } else if (act.custom) {
+          const validTokens = validateCustomThemeObj(act.custom);
+          if (validTokens) {
+            applySiteTheme('custom-ai', validTokens);
+            if (currentUser) {
+              currentUser.settings = currentUser.settings || {};
+              currentUser.settings.siteTheme = 'custom-ai';
+              currentUser.settings.customTheme = validTokens;
+              await db.saveUser(currentUser);
+              if (!settingsModal.hidden) populateSettingsForms();
+            }
+            chips.push('✓ Custom Theme applied');
+          }
+        }
+      } else if (act.type === 'set_eye_theme') {
+        if (typeof act.palette === 'string' && AI_EYE_PALETTES.has(act.palette)) {
+          eyeRenderer.setTheme(act.palette);
+          if (currentUser) {
+            currentUser.settings = currentUser.settings || {};
+            currentUser.settings.eyeTheme = act.palette;
+            await db.saveUser(currentUser);
+            if (!settingsModal.hidden) populateSettingsForms();
+          }
+          chips.push(`✓ Eye: ${act.palette}`);
+        }
+      } else if (act.type === 'set_language') {
+        if (typeof act.lang === 'string' && AI_LANGS.has(act.lang)) {
+          await applyAppLanguage(act.lang, true);
+          chips.push(`✓ Language: ${act.lang === 'ar' ? 'العربية' : 'English'}`);
+        }
+      } else if (act.type === 'navigate') {
+        if (typeof act.view === 'string' && AI_VIEWS.has(act.view)) {
+          switchView(act.view);
+          chips.push(`✓ Page: ${act.view}`);
+        }
+      } else if (act.type === 'open_modal') {
+        if (typeof act.modal === 'string' && AI_MODALS.has(act.modal)) {
+          aiModal.hidden = true;
+          if (act.modal === 'settings') openSettingsModal('profile');
+          else if (act.modal === 'publish') openPublishModal(null);
+          else if (act.modal === 'feedback') {
+            fbAiResult.hidden = true;
+            feedbackForm.reset();
+            feedbackModal.hidden = false;
+          } else if (act.modal === 'notifications') {
+            notifDropdown.hidden = false;
+          }
+          chips.push(`✓ Opened: ${act.modal}`);
+        }
+      } else if (act.type === 'filter_projects') {
+        let changed = false;
+        if (typeof act.category === 'string' && AI_CATEGORIES.has(act.category)) {
+          activeCategory = act.category;
+          categoryTabs.forEach((tEl) => tEl.classList.toggle('active', tEl.dataset.cat === activeCategory));
+          changed = true;
+        }
+        if (typeof act.query === 'string') {
+          searchQuery = act.query.slice(0, 80);
+          searchInput.value = searchQuery;
+          changed = true;
+        }
+        if (typeof act.sort === 'string' && AI_SORTS.has(act.sort)) {
+          sortMode = act.sort;
+          sortSelect.value = sortMode;
+          changed = true;
+        }
+        if (changed) {
+          switchView('store');
+          renderGrid();
+          chips.push(`✓ Filtered: ${activeCategory}`);
+        }
+      } else if (act.type === 'toggle_music') {
+        if (typeof act.muted === 'boolean') {
+          music.setMuted(act.muted);
+          chips.push(act.muted ? '✓ Music: Muted' : '✓ Music: On');
+        }
+        if (typeof act.volume === 'number' && Number.isFinite(act.volume)) {
+          const v = Math.max(0, Math.min(1, act.volume));
+          music.setVolume(v);
+          if (currentUser) {
+            currentUser.settings = currentUser.settings || {};
+            currentUser.settings.musicVolume = v;
+            await db.saveUser(currentUser);
+          }
+          chips.push(`✓ Volume: ${Math.round(v * 100)}%`);
+        }
+      } else if (act.type === 'toggle_gaze') {
+        if (typeof act.enabled === 'boolean') {
+          eyeRenderer.setGazeEnabled(act.enabled);
+          if (currentUser) {
+            currentUser.settings = currentUser.settings || {};
+            currentUser.settings.gazeEnabled = act.enabled;
+            await db.saveUser(currentUser);
+            if (!settingsModal.hidden) populateSettingsForms();
+          }
+          chips.push(`✓ Eye Gaze: ${act.enabled ? 'On' : 'Off'}`);
+        }
+      } else if (act.type === 'reset_appearance') {
+        applySiteTheme('steam-slate', null);
+        eyeRenderer.setTheme('ocean-gold');
+        if (currentUser) {
+          currentUser.settings = currentUser.settings || {};
+          currentUser.settings.siteTheme = 'steam-slate';
+          currentUser.settings.customTheme = null;
+          currentUser.settings.eyeTheme = 'ocean-gold';
+          await db.saveUser(currentUser);
+          if (!settingsModal.hidden) populateSettingsForms();
+        }
+        chips.push('✓ Appearance reset');
+      }
+    }
+
+    return chips;
+  }
+
   function updateAiEngineBadge() {
     const s = currentUser && currentUser.settings ? currentUser.settings : {};
     if (s.ollamaEnabled && s.ollamaModel) {
@@ -2105,26 +2303,55 @@
   }
 
   function renderChatMessages() {
+    aiChatMessages.textContent = '';
+
     if (!chatMessages.length) {
       const greeting =
         getLanguage() === 'ar'
-          ? 'مرحباً! يمكنني مساعدتك في تغيير سمة الموقع فوراً (أو استخراج الألوان من فيديو/صورة)، كما يمكنك تفعيل Ollama المحلي من الإعدادات.'
-          : 'Hello! Ask me to change your site theme (e.g. "emerald forest", "nordic daylight"), upload a reference video/image, or enable local Ollama in Settings.';
-      aiChatMessages.innerHTML = `<div class="chat-bubble assistant">${escapeHtml(greeting)}</div>`;
+          ? 'مرحباً! اسألني عن أي شيء في IRISVAULT، أو اطلب تغيير السمة أو اللغة أو فتح أي صفحة، أو ارفع فيديو/صورة مرجعية.'
+          : 'Hello! Ask me anything about IRISVAULT, request safe actions (themes, eye palette, AR/EN language, navigation, filters, music), upload a reference video/image, or connect local Ollama in Settings.';
+      const emptyBubble = document.createElement('div');
+      emptyBubble.className = 'chat-bubble assistant';
+      emptyBubble.textContent = greeting;
+      aiChatMessages.appendChild(emptyBubble);
       return;
     }
 
-    aiChatMessages.innerHTML = chatMessages
-      .map((m) => {
-        const cls = `chat-bubble ${m.role === 'user' ? 'user' : 'assistant'}${m.isError ? ' error' : ''}`;
-        const swatchesHtml = Array.isArray(m.swatches) && m.swatches.length
-          ? `<div class="ai-swatches">${m.swatches
-              .map((hex) => `<span class="ai-swatch-chip" style="background:${safeHexColor(hex, '#2563eb')}"></span>`)
-              .join('')}</div>`
-          : '';
-        return `<div class="${cls}"><div>${escapeHtml(m.text)}</div>${swatchesHtml}</div>`;
-      })
-      .join('');
+    chatMessages.forEach((m) => {
+      const bubble = document.createElement('div');
+      bubble.className = `chat-bubble ${m.role === 'user' ? 'user' : 'assistant'}${m.isError ? ' error' : ''}`;
+
+      const textNode = document.createElement('div');
+      textNode.textContent = String(m.text || '');
+      bubble.appendChild(textNode);
+
+      if (Array.isArray(m.swatches) && m.swatches.length) {
+        const swWrap = document.createElement('div');
+        swWrap.className = 'ai-swatches';
+        m.swatches.forEach((hex) => {
+          const chip = document.createElement('span');
+          chip.className = 'ai-swatch-chip';
+          chip.style.background = safeHexColor(hex, '#2563eb');
+          swWrap.appendChild(chip);
+        });
+        bubble.appendChild(swWrap);
+      }
+
+      if (Array.isArray(m.actionChips) && m.actionChips.length) {
+        const actWrap = document.createElement('div');
+        actWrap.className = 'ai-action-chips';
+        m.actionChips.forEach((label) => {
+          const badge = document.createElement('span');
+          badge.className = 'ai-action-chip';
+          badge.textContent = String(label);
+          actWrap.appendChild(badge);
+        });
+        bubble.appendChild(actWrap);
+      }
+
+      aiChatMessages.appendChild(bubble);
+    });
+
     aiChatMessages.scrollTop = aiChatMessages.scrollHeight;
   }
 
@@ -2153,7 +2380,7 @@
     chatMessages.push({ role: 'user', text: prompt, ts: Date.now() });
     renderChatMessages();
 
-    // Strict safety check before local or Ollama execution
+    // Strict safety boundary before local or Ollama execution
     const safety = window.AIAssistant.checkSafety(prompt);
     if (!safety.safe) {
       chatMessages.push({ role: 'assistant', text: safety.reason, isError: true, ts: Date.now() });
@@ -2162,50 +2389,50 @@
       return;
     }
 
-    // Apply theme command immediately if matched
-    const matchedStyle = window.AIAssistant.matchThemeFromPrompt(prompt);
-    if (matchedStyle) {
-      await applyAiStyleObject(matchedStyle);
-    }
-
+    const publicContext = buildPublicAiContext();
     const s = currentUser && currentUser.settings ? currentUser.settings : {};
+
     if (s.ollamaEnabled && s.ollamaModel) {
-      const replyObj = { role: 'assistant', text: '...', swatches: matchedStyle ? matchedStyle.swatches : [], ts: Date.now() };
+      const replyObj = { role: 'assistant', text: '...', actionChips: [], ts: Date.now() };
       chatMessages.push(replyObj);
       renderChatMessages();
 
       try {
-        const finalReply = await window.AIAssistant.chatWithOllama(
+        const envelope = await window.AIAssistant.chatWithOllama(
           s.ollamaUrl || 'http://localhost:11434',
           s.ollamaModel,
           chatMessages.slice(0, -1),
-          (partial) => {
-            replyObj.text = partial;
+          publicContext,
+          (partialRaw) => {
+            const preview = window.AIAssistant.extractJsonEnvelope(partialRaw);
+            replyObj.text = preview.reply || '...';
             renderChatMessages();
           }
         );
-        replyObj.text = matchedStyle
-          ? `${finalReply}\n\n[Applied Theme: ${matchedStyle.name}]`
-          : finalReply;
+        const executedChips = await executeSafeAiActions(envelope.actions);
+        replyObj.text = envelope.reply || 'Done.';
+        replyObj.actionChips = executedChips;
         renderChatMessages();
         await saveChatState();
         return;
       } catch (err) {
-        // Graceful fallback to built-in assistant with clear CORS notice
-        const local = window.AIAssistant.buildLocalChatReply(prompt);
-        replyObj.text = `${err.message}\n\nFallback Assistant: ${local.text}`;
+        const local = window.AIAssistant.buildLocalChatReply(prompt, publicContext);
+        const executedChips = await executeSafeAiActions(local.actions);
+        replyObj.text = `${err.message}\n\nFallback Assistant: ${local.reply}`;
+        replyObj.actionChips = executedChips;
         renderChatMessages();
         await saveChatState();
         return;
       }
     }
 
-    // Built-in assistant
-    const local = window.AIAssistant.buildLocalChatReply(prompt);
+    // Built-in local assistant + safe action engine
+    const local = window.AIAssistant.buildLocalChatReply(prompt, publicContext);
+    const executedChips = await executeSafeAiActions(local.actions);
     chatMessages.push({
       role: 'assistant',
-      text: local.text,
-      swatches: local.style ? local.style.swatches : [],
+      text: local.reply,
+      actionChips: executedChips,
       ts: Date.now(),
     });
     renderChatMessages();

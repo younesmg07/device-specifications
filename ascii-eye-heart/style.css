@@ -2153,6 +2153,23 @@ html[dir="rtl"] .intro-brand-tag {
   border: 1px solid rgba(255, 255, 255, 0.28);
 }
 
+.ai-action-chips {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+  margin-top: 8px;
+}
+
+.ai-action-chip {
+  font-size: 11px;
+  font-weight: 600;
+  padding: 3px 9px;
+  border-radius: 999px;
+  background: rgba(16, 185, 129, 0.16);
+  border: 1px solid rgba(16, 185, 129, 0.38);
+  color: #34d399;
+}
+
 .ai-quick-chips {
   display: flex;
   gap: 6px;
