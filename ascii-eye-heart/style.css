@@ -1886,7 +1886,12 @@ html[data-site-theme="nordic-daylight"] .dropdown-head strong {
 
 html[data-site-theme="nordic-daylight"] .nav-link,
 html[data-site-theme="nordic-daylight"] .cat-tab {
-  color: #475569;
+  color: #334155;
+  background: #e2e8f0;
+}
+
+html[data-site-theme="nordic-daylight"] .nav-link {
+  background: transparent;
 }
 
 html[data-site-theme="nordic-daylight"] .cat-tab.active,

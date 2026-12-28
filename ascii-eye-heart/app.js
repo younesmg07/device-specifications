@@ -1273,9 +1273,19 @@
     setAvatarStatus.textContent = currentUser.avatarBlob ? 'Custom avatar active' : 'Optional custom photo';
 
     const s = currentUser.settings || {};
-    const customOpt = setSiteTheme.querySelector('option[value="custom-ai"]');
-    if (customOpt) customOpt.hidden = !s.customTheme;
-    setSiteTheme.value = s.customTheme ? 'custom-ai' : (s.siteTheme || 'steam-slate');
+    let customOpt = setSiteTheme.querySelector('option[value="custom-ai"]');
+    if (s.customTheme) {
+      if (!customOpt) {
+        customOpt = document.createElement('option');
+        customOpt.value = 'custom-ai';
+        customOpt.textContent = 'AI Custom Theme';
+        setSiteTheme.appendChild(customOpt);
+      }
+      setSiteTheme.value = 'custom-ai';
+    } else {
+      if (customOpt) customOpt.remove();
+      setSiteTheme.value = s.siteTheme || 'steam-slate';
+    }
     setEyeTheme.value = s.eyeTheme || 'ocean-gold';
     setGazeEnabled.checked = s.gazeEnabled !== false;
     setPlayIntro.checked = s.playIntro !== false;
@@ -1305,7 +1315,11 @@
   });
 
   setSiteTheme.addEventListener('change', () => {
-    applySiteTheme(setSiteTheme.value, null);
+    if (setSiteTheme.value === 'custom-ai' && currentUser && currentUser.settings && currentUser.settings.customTheme) {
+      applySiteTheme('custom-ai', currentUser.settings.customTheme);
+    } else {
+      applySiteTheme(setSiteTheme.value, null);
+    }
   });
 
   setEyeTheme.addEventListener('change', () => {
@@ -1338,9 +1352,10 @@
   settingsPrefsForm.addEventListener('submit', async (e) => {
     e.preventDefault();
     if (!currentUser) return;
+    const keepCustom = setSiteTheme.value === 'custom-ai' && currentUser.settings && currentUser.settings.customTheme;
     currentUser.settings = {
-      siteTheme: setSiteTheme.value,
-      customTheme: null,
+      siteTheme: keepCustom ? 'custom-ai' : setSiteTheme.value,
+      customTheme: keepCustom ? currentUser.settings.customTheme : null,
       eyeTheme: setEyeTheme.value,
       gazeEnabled: setGazeEnabled.checked,
       playIntro: setPlayIntro.checked,
