@@ -1,8 +1,9 @@
-const CACHE_NAME = 'irisvault-app-v2';
+const CACHE_NAME = 'irisvault-app-v3';
 const ASSETS = [
   './',
   './index.html',
   './style.css',
+  './i18n.js',
   './eye-canvas.js',
   './audio.js',
   './db.js',

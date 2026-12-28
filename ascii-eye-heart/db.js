@@ -2,11 +2,16 @@
   'use strict';
 
   const DB_NAME = 'IrisVaultDB';
-  const DB_VERSION = 3;
+  const DB_VERSION = 4;
   const STORE_PROJECTS = 'projects';
   const STORE_USERS = 'users';
   const STORE_FEEDBACK = 'feedback';
   const STORE_CONFIG = 'config';
+  const STORE_FOLLOWS = 'follows';
+  const STORE_LIKES = 'likes';
+  const STORE_COMMENTS = 'comments';
+  const STORE_NOTIFICATIONS = 'notifications';
+  const STORE_CHATS = 'chats';
 
   function makeCoverSvg(title, subtitle, c1, c2, accent) {
     const svg = `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 800 450">
@@ -39,7 +44,8 @@
       .replace(/&/g, '&amp;')
       .replace(/</g, '&lt;')
       .replace(/>/g, '&gt;')
-      .replace(/"/g, '&quot;');
+      .replace(/"/g, '&quot;')
+      .replace(/'/g, '&#39;');
   }
 
   function makeTextFile(name, content, type = 'text/plain') {
@@ -47,25 +53,110 @@
     return { name, size: blob.size, type, blob };
   }
 
+  function bytesToHex(bytes) {
+    return Array.from(bytes)
+      .map((b) => b.toString(16).padStart(2, '0'))
+      .join('');
+  }
+
+  function hexToBytes(hex) {
+    const clean = String(hex || '');
+    const out = new Uint8Array(clean.length / 2);
+    for (let i = 0; i < out.length; i++) {
+      out[i] = parseInt(clean.slice(i * 2, i * 2 + 2), 16);
+    }
+    return out;
+  }
+
+  function constantTimeEqual(a, b) {
+    if (typeof a !== 'string' || typeof b !== 'string' || a.length !== b.length) return false;
+    let diff = 0;
+    for (let i = 0; i < a.length; i++) {
+      diff |= a.charCodeAt(i) ^ b.charCodeAt(i);
+    }
+    return diff === 0;
+  }
+
+  /**
+   * PBKDF2-HMAC-SHA256 with a random 16-byte salt and 150,000 iterations.
+   * Requires Web Crypto API (no weak fallback).
+   */
   async function hashPassword(password) {
-    const text = String(password || '');
-    if (window.crypto && window.crypto.subtle && window.TextEncoder) {
-      const data = new TextEncoder().encode(text);
-      const buf = await window.crypto.subtle.digest('SHA-256', data);
-      return Array.from(new Uint8Array(buf))
-        .map((b) => b.toString(16).padStart(2, '0'))
-        .join('');
+    if (!window.crypto || !window.crypto.subtle || !window.TextEncoder) {
+      throw new Error('Secure Web Crypto API is required for password hashing.');
     }
-    let h = 2166136261;
-    for (let i = 0; i < text.length; i++) {
-      h ^= text.charCodeAt(i);
-      h = Math.imul(h, 16777619);
+    const salt = window.crypto.getRandomValues(new Uint8Array(16));
+    const keyMaterial = await window.crypto.subtle.importKey(
+      'raw',
+      new TextEncoder().encode(String(password || '')),
+      'PBKDF2',
+      false,
+      ['deriveBits']
+    );
+    const derived = await window.crypto.subtle.deriveBits(
+      { name: 'PBKDF2', salt, iterations: 150000, hash: 'SHA-256' },
+      keyMaterial,
+      256
+    );
+    return `pbkdf2$150000$${bytesToHex(salt)}$${bytesToHex(new Uint8Array(derived))}`;
+  }
+
+  async function verifyPassword(password, storedHash) {
+    if (!window.crypto || !window.crypto.subtle || !window.TextEncoder) {
+      throw new Error('Secure Web Crypto API is required for password verification.');
     }
-    return `fnv-${(h >>> 0).toString(16)}`;
+    const parts = String(storedHash || '').split('$');
+    if (parts.length !== 4 || parts[0] !== 'pbkdf2') return false;
+    const iterations = parseInt(parts[1], 10);
+    const saltHex = parts[2];
+    const expectedHex = parts[3];
+    if (!iterations || !saltHex || !expectedHex) return false;
+
+    const salt = hexToBytes(saltHex);
+    const keyMaterial = await window.crypto.subtle.importKey(
+      'raw',
+      new TextEncoder().encode(String(password || '')),
+      'PBKDF2',
+      false,
+      ['deriveBits']
+    );
+    const derived = await window.crypto.subtle.deriveBits(
+      { name: 'PBKDF2', salt, iterations, hash: 'SHA-256' },
+      keyMaterial,
+      256
+    );
+    const actualHex = bytesToHex(new Uint8Array(derived));
+    return constantTimeEqual(actualHex, expectedHex);
+  }
+
+  /**
+   * Cryptographically random 6-digit verification code via rejection sampling.
+   */
+  function generateSecureOtp() {
+    if (!window.crypto || !window.crypto.getRandomValues) {
+      throw new Error('Secure random generator is unavailable.');
+    }
+    const range = 900000;
+    const limit = Math.floor(0x100000000 / range) * range;
+    const buf = new Uint32Array(1);
+    let val = 0;
+    do {
+      window.crypto.getRandomValues(buf);
+      val = buf[0];
+    } while (val >= limit);
+    return String(100000 + (val % range));
+  }
+
+  async function generateRandomUnusableSecret() {
+    const raw = window.crypto.getRandomValues(new Uint8Array(24));
+    return hashPassword(bytesToHex(raw));
   }
 
   async function getStarterUsers() {
-    const passHash = await hashPassword('demo1234');
+    const [secretA, secretB] = await Promise.all([
+      generateRandomUnusableSecret(),
+      generateRandomUnusableSecret(),
+    ]);
     return [
       {
         id: 'user-younes',
@@ -76,7 +167,7 @@
         bio: 'Building desktop hardware tools, procedural optics shaders, and interactive release vaults.',
         avatarColor: '#287a94',
         avatarBlob: null,
-        passwordHash: passHash,
+        passwordHash: secretA,
         verified: true,
         favorites: ['proj-oculus-telemetry', 'proj-iris-shader-lab'],
         downloadHistory: [],
@@ -88,6 +179,10 @@
           playIntro: true,
           musicAutoplay: true,
           musicVolume: 0.48,
+          language: 'en',
+          ollamaEnabled: false,
+          ollamaUrl: 'http://localhost:11434',
+          ollamaModel: '',
         },
         createdAt: '2026-12-01',
       },
@@ -100,7 +195,7 @@
         bio: 'Curating sound stems, ambient loops, and LUT packages for creator showcases.',
         avatarColor: '#9b4d82',
         avatarBlob: null,
-        passwordHash: passHash,
+        passwordHash: secretB,
         verified: true,
         favorites: ['proj-prism-media-pack'],
         downloadHistory: [],
@@ -112,6 +207,10 @@
           playIntro: true,
           musicAutoplay: true,
           musicVolume: 0.45,
+          language: 'en',
+          ollamaEnabled: false,
+          ollamaUrl: 'http://localhost:11434',
+          ollamaModel: '',
         },
         createdAt: '2026-12-10',
       },
@@ -226,7 +325,7 @@
         caption: 'Zero-dependency bundler that packages source trees, assets, and release checksums in one step.',
         bio:
           'Sentinel Build Packager automates release archiving, SHA-256 manifest generation, and changelog formatting for solo developers.\n\n' +
-          'Drop builds, binaries, or documentation archives into your Steam-style showcase for effortless sharing.',
+          'Drop builds, binaries, or documentation archives into your showcase for effortless sharing.',
         tags: ['CLI', 'Automation', 'Build Tool', 'Open Source'],
         updatedAt: '2026-12-12',
         createdAt: now - 400000,
@@ -249,10 +348,17 @@
     constructor() {
       this.db = null;
       this.openPromise = null;
-      this.memoryProjects = null;
-      this.memoryUsers = null;
-      this.memoryFeedback = [];
-      this.memoryConfig = null;
+      this.memoryStores = {
+        projects: null,
+        users: null,
+        feedback: [],
+        config: null,
+        follows: [],
+        likes: [],
+        comments: [],
+        notifications: [],
+        chats: {},
+      };
     }
 
     async open() {
@@ -261,7 +367,7 @@
 
       this.openPromise = new Promise((resolve) => {
         if (!window.indexedDB) {
-          this.memoryProjects = getStarterProjects();
+          this.memoryStores.projects = getStarterProjects();
           resolve(null);
           return;
         }
@@ -270,30 +376,32 @@
         const fallbackToMemory = async () => {
           if (settled) return;
           settled = true;
-          if (!this.memoryProjects) this.memoryProjects = getStarterProjects();
-          if (!this.memoryUsers) this.memoryUsers = await getStarterUsers();
+          if (!this.memoryStores.projects) this.memoryStores.projects = getStarterProjects();
+          if (!this.memoryStores.users) this.memoryStores.users = await getStarterUsers();
           resolve(null);
         };
 
-        // Fail-safe timeout in case browser blocks IndexedDB or another tab holds an older version
-        const timer = setTimeout(fallbackToMemory, 900);
+        const timer = setTimeout(fallbackToMemory, 1100);
 
         try {
           const req = indexedDB.open(DB_NAME, DB_VERSION);
           req.onupgradeneeded = (e) => {
             const db = e.target.result;
-            if (!db.objectStoreNames.contains(STORE_PROJECTS)) {
-              db.createObjectStore(STORE_PROJECTS, { keyPath: 'id' });
-            }
-            if (!db.objectStoreNames.contains(STORE_USERS)) {
-              db.createObjectStore(STORE_USERS, { keyPath: 'id' });
-            }
-            if (!db.objectStoreNames.contains(STORE_FEEDBACK)) {
-              db.createObjectStore(STORE_FEEDBACK, { keyPath: 'id' });
-            }
-            if (!db.objectStoreNames.contains(STORE_CONFIG)) {
-              db.createObjectStore(STORE_CONFIG, { keyPath: 'id' });
-            }
+            [
+              STORE_PROJECTS,
+              STORE_USERS,
+              STORE_FEEDBACK,
+              STORE_CONFIG,
+              STORE_FOLLOWS,
+              STORE_LIKES,
+              STORE_COMMENTS,
+              STORE_NOTIFICATIONS,
+              STORE_CHATS,
+            ].forEach((name) => {
+              if (!db.objectStoreNames.contains(name)) {
+                db.createObjectStore(name, { keyPath: 'id' });
+              }
+            });
           };
           req.onblocked = () => {
             clearTimeout(timer);
@@ -327,20 +435,46 @@
       return this.openPromise;
     }
 
-    async getAllProjects() {
+    async _getAll(storeName) {
       await this.open();
-      if (!this.db) {
-        if (!this.memoryProjects) this.memoryProjects = getStarterProjects();
-        return [...this.memoryProjects].sort((a, b) => b.createdAt - a.createdAt);
-      }
-      try {
-        const items = await new Promise((resolve, reject) => {
-          const tx = this.db.transaction(STORE_PROJECTS, 'readonly');
-          const req = tx.objectStore(STORE_PROJECTS).getAll();
-          req.onsuccess = () => resolve(req.result || []);
-          req.onerror = () => reject(req.error);
-        });
+      if (!this.db) return null;
+      return new Promise((resolve, reject) => {
+        const tx = this.db.transaction(storeName, 'readonly');
+        const req = tx.objectStore(storeName).getAll();
+        req.onsuccess = () => resolve(req.result || []);
+        req.onerror = () => reject(req.error);
+      });
+    }
 
+    async _put(storeName, item) {
+      await this.open();
+      if (!this.db) return null;
+      return new Promise((resolve, reject) => {
+        const tx = this.db.transaction(storeName, 'readwrite');
+        const req = tx.objectStore(storeName).put(item);
+        req.onsuccess = () => resolve(item);
+        req.onerror = () => reject(req.error);
+      });
+    }
+
+    async _delete(storeName, id) {
+      await this.open();
+      if (!this.db) return null;
+      return new Promise((resolve, reject) => {
+        const tx = this.db.transaction(storeName, 'readwrite');
+        const req = tx.objectStore(storeName).delete(id);
+        req.onsuccess = () => resolve();
+        req.onerror = () => reject(req.error);
+      });
+    }
+
+    async getAllProjects() {
+      try {
+        const items = await this._getAll(STORE_PROJECTS);
+        if (items === null) {
+          if (!this.memoryStores.projects) this.memoryStores.projects = getStarterProjects();
+          return [...this.memoryStores.projects].sort((a, b) => b.createdAt - a.createdAt);
+        }
         if (items.length === 0) {
           const starters = getStarterProjects();
           for (const p of starters) await this.saveProject(p);
@@ -350,56 +484,36 @@
           .map((p) => (p.ownerId ? p : { ...p, ownerId: 'user-younes', ownerName: 'Younes Dev' }))
           .sort((a, b) => (b.createdAt || 0) - (a.createdAt || 0));
       } catch (_) {
-        this.db = null;
-        if (!this.memoryProjects) this.memoryProjects = getStarterProjects();
-        return [...this.memoryProjects].sort((a, b) => b.createdAt - a.createdAt);
+        if (!this.memoryStores.projects) this.memoryStores.projects = getStarterProjects();
+        return [...this.memoryStores.projects].sort((a, b) => b.createdAt - a.createdAt);
       }
     }
 
     async saveProject(project) {
-      await this.open();
-      if (!this.db) {
-        const idx = this.memoryProjects.findIndex((p) => p.id === project.id);
-        if (idx >= 0) this.memoryProjects[idx] = project;
-        else this.memoryProjects.unshift(project);
-        return project;
+      const res = await this._put(STORE_PROJECTS, project);
+      if (res === null) {
+        if (!this.memoryStores.projects) this.memoryStores.projects = getStarterProjects();
+        const idx = this.memoryStores.projects.findIndex((p) => p.id === project.id);
+        if (idx >= 0) this.memoryStores.projects[idx] = project;
+        else this.memoryStores.projects.unshift(project);
       }
-      return new Promise((resolve, reject) => {
-        const tx = this.db.transaction(STORE_PROJECTS, 'readwrite');
-        const req = tx.objectStore(STORE_PROJECTS).put(project);
-        req.onsuccess = () => resolve(project);
-        req.onerror = () => reject(req.error);
-      });
+      return project;
     }
 
     async deleteProject(id) {
-      await this.open();
-      if (!this.db) {
-        this.memoryProjects = this.memoryProjects.filter((p) => p.id !== id);
-        return;
+      const res = await this._delete(STORE_PROJECTS, id);
+      if (res === null && this.memoryStores.projects) {
+        this.memoryStores.projects = this.memoryStores.projects.filter((p) => p.id !== id);
       }
-      return new Promise((resolve, reject) => {
-        const tx = this.db.transaction(STORE_PROJECTS, 'readwrite');
-        const req = tx.objectStore(STORE_PROJECTS).delete(id);
-        req.onsuccess = () => resolve();
-        req.onerror = () => reject(req.error);
-      });
     }
 
     async getAllUsers() {
-      await this.open();
-      if (!this.db) {
-        if (!this.memoryUsers) this.memoryUsers = await getStarterUsers();
-        return [...this.memoryUsers];
-      }
       try {
-        const items = await new Promise((resolve, reject) => {
-          const tx = this.db.transaction(STORE_USERS, 'readonly');
-          const req = tx.objectStore(STORE_USERS).getAll();
-          req.onsuccess = () => resolve(req.result || []);
-          req.onerror = () => reject(req.error);
-        });
-
+        const items = await this._getAll(STORE_USERS);
+        if (items === null) {
+          if (!this.memoryStores.users) this.memoryStores.users = await getStarterUsers();
+          return [...this.memoryStores.users];
+        }
         if (items.length === 0) {
           const starters = await getStarterUsers();
           for (const u of starters) await this.saveUser(u);
@@ -407,91 +521,166 @@
         }
         return items;
       } catch (_) {
-        this.db = null;
-        if (!this.memoryUsers) this.memoryUsers = await getStarterUsers();
-        return [...this.memoryUsers];
+        if (!this.memoryStores.users) this.memoryStores.users = await getStarterUsers();
+        return [...this.memoryStores.users];
       }
     }
 
     async saveUser(user) {
-      await this.open();
-      if (!this.db) {
-        if (!this.memoryUsers) this.memoryUsers = await getStarterUsers();
-        const idx = this.memoryUsers.findIndex((u) => u.id === user.id);
-        if (idx >= 0) this.memoryUsers[idx] = user;
-        else this.memoryUsers.push(user);
-        return user;
+      const res = await this._put(STORE_USERS, user);
+      if (res === null) {
+        if (!this.memoryStores.users) this.memoryStores.users = await getStarterUsers();
+        const idx = this.memoryStores.users.findIndex((u) => u.id === user.id);
+        if (idx >= 0) this.memoryStores.users[idx] = user;
+        else this.memoryStores.users.push(user);
       }
-      return new Promise((resolve, reject) => {
-        const tx = this.db.transaction(STORE_USERS, 'readwrite');
-        const req = tx.objectStore(STORE_USERS).put(user);
-        req.onsuccess = () => resolve(user);
-        req.onerror = () => reject(req.error);
-      });
+      return user;
     }
 
     async deleteUser(id) {
-      await this.open();
-      if (!this.db) {
-        this.memoryUsers = (this.memoryUsers || []).filter((u) => u.id !== id);
-        return;
+      const res = await this._delete(STORE_USERS, id);
+      if (res === null && this.memoryStores.users) {
+        this.memoryStores.users = this.memoryStores.users.filter((u) => u.id !== id);
       }
-      return new Promise((resolve, reject) => {
-        const tx = this.db.transaction(STORE_USERS, 'readwrite');
-        const req = tx.objectStore(STORE_USERS).delete(id);
-        req.onsuccess = () => resolve();
-        req.onerror = () => reject(req.error);
-      });
     }
 
     async getAllFeedback() {
-      await this.open();
-      if (!this.db) return [...this.memoryFeedback];
       try {
-        const items = await new Promise((resolve, reject) => {
-          const tx = this.db.transaction(STORE_FEEDBACK, 'readonly');
-          const req = tx.objectStore(STORE_FEEDBACK).getAll();
-          req.onsuccess = () => resolve(req.result || []);
-          req.onerror = () => reject(req.error);
-        });
+        const items = await this._getAll(STORE_FEEDBACK);
+        if (items === null) return [...this.memoryStores.feedback];
         return items.sort((a, b) => (b.createdAt || 0) - (a.createdAt || 0));
       } catch (_) {
-        return [...this.memoryFeedback];
+        return [...this.memoryStores.feedback];
       }
     }
 
     async saveFeedback(item) {
-      await this.open();
-      if (!this.db) {
-        const idx = this.memoryFeedback.findIndex((f) => f.id === item.id);
-        if (idx >= 0) this.memoryFeedback[idx] = item;
-        else this.memoryFeedback.unshift(item);
-        return item;
+      const res = await this._put(STORE_FEEDBACK, item);
+      if (res === null) this.memoryStores.feedback.unshift(item);
+      return item;
+    }
+
+    // Social Stores: Follows, Likes, Comments, Notifications
+    async getAllFollows() {
+      try {
+        const items = await this._getAll(STORE_FOLLOWS);
+        return items === null ? [...this.memoryStores.follows] : items;
+      } catch (_) {
+        return [...this.memoryStores.follows];
       }
-      return new Promise((resolve, reject) => {
-        const tx = this.db.transaction(STORE_FEEDBACK, 'readwrite');
-        const req = tx.objectStore(STORE_FEEDBACK).put(item);
-        req.onsuccess = () => resolve(item);
-        req.onerror = () => reject(req.error);
-      });
+    }
+
+    async saveFollow(followRec) {
+      const res = await this._put(STORE_FOLLOWS, followRec);
+      if (res === null) this.memoryStores.follows.push(followRec);
+      return followRec;
+    }
+
+    async deleteFollow(id) {
+      const res = await this._delete(STORE_FOLLOWS, id);
+      if (res === null) {
+        this.memoryStores.follows = this.memoryStores.follows.filter((f) => f.id !== id);
+      }
+    }
+
+    async getAllLikes() {
+      try {
+        const items = await this._getAll(STORE_LIKES);
+        return items === null ? [...this.memoryStores.likes] : items;
+      } catch (_) {
+        return [...this.memoryStores.likes];
+      }
+    }
+
+    async saveLike(likeRec) {
+      const res = await this._put(STORE_LIKES, likeRec);
+      if (res === null) this.memoryStores.likes.push(likeRec);
+      return likeRec;
+    }
+
+    async deleteLike(id) {
+      const res = await this._delete(STORE_LIKES, id);
+      if (res === null) {
+        this.memoryStores.likes = this.memoryStores.likes.filter((l) => l.id !== id);
+      }
+    }
+
+    async getAllComments() {
+      try {
+        const items = await this._getAll(STORE_COMMENTS);
+        const list = items === null ? [...this.memoryStores.comments] : items;
+        return list.sort((a, b) => (a.createdAt || 0) - (b.createdAt || 0));
+      } catch (_) {
+        return [...this.memoryStores.comments];
+      }
+    }
+
+    async saveComment(comment) {
+      const res = await this._put(STORE_COMMENTS, comment);
+      if (res === null) this.memoryStores.comments.push(comment);
+      return comment;
+    }
+
+    async deleteComment(id) {
+      const res = await this._delete(STORE_COMMENTS, id);
+      if (res === null) {
+        this.memoryStores.comments = this.memoryStores.comments.filter((c) => c.id !== id);
+      }
+    }
+
+    async getAllNotifications() {
+      try {
+        const items = await this._getAll(STORE_NOTIFICATIONS);
+        const list = items === null ? [...this.memoryStores.notifications] : items;
+        return list.sort((a, b) => (b.createdAt || 0) - (a.createdAt || 0));
+      } catch (_) {
+        return [...this.memoryStores.notifications];
+      }
+    }
+
+    async saveNotification(notif) {
+      const res = await this._put(STORE_NOTIFICATIONS, notif);
+      if (res === null) this.memoryStores.notifications.unshift(notif);
+      return notif;
+    }
+
+    async getChatHistory(chatId) {
+      await this.open();
+      if (!this.db) return this.memoryStores.chats[chatId] || [];
+      try {
+        const rec = await new Promise((resolve, reject) => {
+          const tx = this.db.transaction(STORE_CHATS, 'readonly');
+          const req = tx.objectStore(STORE_CHATS).get(chatId);
+          req.onsuccess = () => resolve(req.result || null);
+          req.onerror = () => reject(req.error);
+        });
+        return rec && Array.isArray(rec.messages) ? rec.messages : [];
+      } catch (_) {
+        return [];
+      }
+    }
+
+    async saveChatHistory(chatId, messages) {
+      const record = { id: chatId, messages };
+      const res = await this._put(STORE_CHATS, record);
+      if (res === null) this.memoryStores.chats[chatId] = messages;
     }
 
     async getAdminConfig() {
       await this.open();
-      const defaultPass = await hashPassword('iris-dev-admin');
       const defaults = {
         id: 'site-config',
-        adminPassHash: defaultPass,
+        adminPassHash: null, // Set by developer on first access (no hardcoded password)
         senderEmail: 'developer@irisvault.local',
-        deliveryMode: 'demo',
+        deliveryMode: 'unconfigured',
         emailjsServiceId: '',
         emailjsTemplateId: '',
         emailjsPublicKey: '',
         webhookUrl: '',
       };
       if (!this.db) {
-        if (!this.memoryConfig) this.memoryConfig = defaults;
-        return this.memoryConfig;
+        if (!this.memoryStores.config) this.memoryStores.config = defaults;
+        return this.memoryStores.config;
       }
       try {
         const rec = await new Promise((resolve, reject) => {
@@ -511,21 +700,16 @@
     }
 
     async saveAdminConfig(cfg) {
-      await this.open();
-      if (!this.db) {
-        this.memoryConfig = cfg;
-        return cfg;
-      }
-      return new Promise((resolve, reject) => {
-        const tx = this.db.transaction(STORE_CONFIG, 'readwrite');
-        const req = tx.objectStore(STORE_CONFIG).put({ ...cfg, id: 'site-config' });
-        req.onsuccess = () => resolve(cfg);
-        req.onerror = () => reject(req.error);
-      });
+      const record = { ...cfg, id: 'site-config' };
+      const res = await this._put(STORE_CONFIG, record);
+      if (res === null) this.memoryStores.config = record;
+      return record;
     }
   }
 
   window.ShowcaseDB = ShowcaseDB;
   window.makeCoverSvg = makeCoverSvg;
   window.hashPassword = hashPassword;
+  window.verifyPassword = verifyPassword;
+  window.generateSecureOtp = generateSecureOtp;
 })();

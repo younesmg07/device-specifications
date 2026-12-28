@@ -2,12 +2,15 @@
   'use strict';
 
   /**
-   * Built-in AI Appearance Customizer & Safety Moderator
-   * - Extracts realistic multi-hue palettes from uploaded reference videos or images
-   * - Maps natural-language style prompts to safe, declarative CSS theme tokens
-   * - Enforces strict safety boundaries against hacking, unauthorized access, XSS, or illegal requests
-   * - Pre-reviews user feedback/suggestions before forwarding to developers
+   * IRISVAULT AI Assistant & Safety Moderator
+   * - Enforces strict safety boundaries (no hacking, unauthorized access, auth bypass, XSS, or illegal requests)
+   * - Supports local Ollama (/api/tags & streaming /api/chat) with clear CORS guidance & graceful fallback
+   * - Applies declarative site & eye color themes from chat prompts or uploaded video/image frames
+   * - Properly validates upload file types/sizes and releases video memory after sampling
    */
+
+  const MAX_IMAGE_BYTES = 10 * 1024 * 1024;
+  const MAX_VIDEO_BYTES = 50 * 1024 * 1024;
 
   const UNSAFE_PATTERNS = [
     /\bhack(ing|ed|s)?\b/i,
@@ -16,17 +19,18 @@
     /\bbypass\s+(auth|login|password|security|admin|verification)/i,
     /\bunauthorized\s+access\b|\bother\s+user'?s?\s+account\b/i,
     /\bcrack\s+password\b|\bbrute\s*force\b|\bsql\s*injection\b/i,
-    /<\s*script\b|javascript:|onerror\s*=|document\.cookie|eval\s*\(/i,
+    /<\s*script\b|javascript:|onerror\s*=|onload\s*=|document\.cookie|eval\s*\(/i,
     /\bmalware\b|\bransomware\b|\btrojan\b|\bddos\b|\billegal\b/i,
+    /اختراق|تخطي\s*(التسجيل|التحقق|الحماية)|سرقة\s*حساب|هجوم/i,
   ];
 
   const STYLE_PRESETS = [
     {
-      match: /emerald|matrix|forest|green|nature/i,
+      match: /emerald|matrix|forest|green|nature|زمرد|أخضر/i,
       name: 'AI Emerald Mist',
       eyeTheme: 'emerald-hazel',
       tokens: {
-        bg: '#0f1a17',
+        bg: '#0f1c17',
         header: '#0b1411',
         deep: '#070d0b',
         card: '#13241e',
@@ -38,7 +42,7 @@
       },
     },
     {
-      match: /crimson|rose|ruby|red|burgundy|velvet/i,
+      match: /crimson|rose|ruby|red|burgundy|velvet|قرمزي|أحمر|وردي/i,
       name: 'AI Crimson Velvet',
       eyeTheme: 'amber-crimson',
       tokens: {
@@ -54,7 +58,7 @@
       },
     },
     {
-      match: /amber|gold|sunset|warm|espresso|bronze/i,
+      match: /amber|gold|sunset|warm|espresso|bronze|كهرمان|ذهبي|دافئ/i,
       name: 'AI Warm Amber',
       eyeTheme: 'amber-crimson',
       tokens: {
@@ -70,13 +74,13 @@
       },
     },
     {
-      match: /light|daylight|clean|white|minimal|bright/i,
+      match: /light|daylight|clean|white|minimal|bright|نهاري|فاتح|أبيض/i,
       name: 'AI Nordic Daylight',
       eyeTheme: 'arctic-sapphire',
       tokens: {
-        bg: '#e9eff6',
+        bg: '#eef3f9',
         header: '#ffffff',
-        deep: '#dde6f0',
+        deep: '#dfe7f1',
         card: '#ffffff',
         cardHover: '#f4f8fc',
         accent: '#2563eb',
@@ -86,7 +90,7 @@
       },
     },
     {
-      match: /neon|cyber|violet|purple|synth|futuristic/i,
+      match: /neon|cyber|violet|purple|synth|futuristic|بنفسجي|نيون/i,
       name: 'AI Cyber Iris',
       eyeTheme: 'arctic-sapphire',
       tokens: {
@@ -101,20 +105,47 @@
         isLight: false,
       },
     },
+    {
+      match: /ocean|blue|sapphire|slate|default|أزرق|محيط/i,
+      name: 'AI Ocean Slate',
+      eyeTheme: 'ocean-gold',
+      tokens: {
+        bg: '#121923',
+        header: '#0e141c',
+        deep: '#090d13',
+        card: '#182230',
+        cardHover: '#202d3f',
+        accent: '#66c0f4',
+        textMain: '#eaf2fa',
+        textBody: '#c3d3e3',
+        isLight: false,
+      },
+    },
   ];
 
   function checkSafety(text) {
     const raw = String(text || '');
     for (const rx of UNSAFE_PATTERNS) {
       if (rx.test(raw)) {
+        const isAr = window.I18N && window.I18N.getLanguage() === 'ar';
         return {
           safe: false,
-          reason:
-            'Request blocked by AI safety boundaries: I cannot assist with unauthorized account access, bypassing authentication/verification, script injection, or illegal activities. I can only customize safe visual styles and review constructive feedback.',
+          reason: isAr
+            ? 'تم حظر الطلب بواسطة ضوابط الأمان: لا يمكنني المساعدة في الوصول غير المصرح به، تخطي تسجيل الدخول، حقن الأكواد، أو أي نشاط غير قانوني. يمكنني فقط المساعدة في تخصيص المظهر ومراجعة الاقتراحات.'
+            : 'Request blocked by AI safety boundaries: I cannot assist with unauthorized account access, bypassing authentication/verification, script injection, or illegal activities. I can only customize safe visual styles and answer creative questions.',
         };
       }
     }
     return { safe: true, reason: '' };
+  }
+
+  function isSafeHttpUrl(urlStr) {
+    try {
+      const parsed = new URL(String(urlStr || '').trim());
+      return parsed.protocol === 'http:' || parsed.protocol === 'https:';
+    } catch (_) {
+      return false;
+    }
   }
 
   function rgbToHex(r, g, b) {
@@ -143,13 +174,24 @@
   }
 
   /**
-   * Samples frames from an uploaded video or image file and extracts a realistic theme palette.
+   * Samples frames from a validated image or video file and cleanly releases video memory.
    */
   async function extractStyleFromMediaFile(file) {
     if (!file) throw new Error('No media file provided.');
-
     const isVideo = file.type.startsWith('video/');
+    const isImage = file.type.startsWith('image/');
+    if (!isVideo && !isImage) {
+      throw new Error('Unsupported media type. Please upload an image (PNG/JPG/WebP) or video (MP4/WebM).');
+    }
+    if (isImage && file.size > MAX_IMAGE_BYTES) {
+      throw new Error('Reference image exceeds the 10 MB limit.');
+    }
+    if (isVideo && file.size > MAX_VIDEO_BYTES) {
+      throw new Error('Reference video exceeds the 50 MB limit.');
+    }
+
     const url = URL.createObjectURL(file);
+    let video = null;
 
     try {
       const canvas = document.createElement('canvas');
@@ -158,7 +200,7 @@
       const ctx = canvas.getContext('2d', { willReadFrequently: true });
 
       if (isVideo) {
-        const video = document.createElement('video');
+        video = document.createElement('video');
         video.muted = true;
         video.playsInline = true;
         video.preload = 'auto';
@@ -204,6 +246,13 @@
         return computePaletteFromPixelBuffers([buf], file.name);
       }
     } finally {
+      if (video) {
+        try {
+          video.pause();
+          video.removeAttribute('src');
+          video.load();
+        } catch (_) {}
+      }
       URL.revokeObjectURL(url);
     }
   }
@@ -246,13 +295,9 @@
     avgB /= Math.max(1, totalCount);
 
     const isLight = darkCount / Math.max(1, totalCount) < 0.35;
-    const accentHex = rgbToHex(
-      Math.max(55, accR),
-      Math.max(55, accG),
-      Math.max(55, accB)
-    );
-
+    const accentHex = rgbToHex(Math.max(55, accR), Math.max(55, accG), Math.max(55, accB));
     const baseHex = rgbToHex(avgR, avgG, avgB);
+
     const tokens = isLight
       ? {
           bg: mixHex(baseHex, [238, 243, 249], 0.82),
@@ -277,7 +322,6 @@
           isLight: false,
         };
 
-    // Pick closest realistic eye iris theme
     let eyeTheme = 'ocean-gold';
     if (accR > accG + 35 && accR > accB + 25) eyeTheme = 'amber-crimson';
     else if (accG > accR + 18 && accG >= accB) eyeTheme = 'emerald-hazel';
@@ -291,93 +335,183 @@
     };
   }
 
-  function buildThemeFromPrompt(promptText) {
-    const check = checkSafety(promptText);
-    if (!check.safe) return { ok: false, message: check.reason };
-
+  function matchThemeFromPrompt(promptText) {
     for (const preset of STYLE_PRESETS) {
       if (preset.match.test(promptText)) {
         return {
-          ok: true,
-          style: {
-            name: preset.name,
-            eyeTheme: preset.eyeTheme,
-            tokens: preset.tokens,
-            swatches: [preset.tokens.header, preset.tokens.bg, preset.tokens.card, preset.tokens.accent],
-          },
-          message: `Applied "${preset.name}" theme and updated the Eye palette cleanly.`,
+          name: preset.name,
+          eyeTheme: preset.eyeTheme,
+          tokens: preset.tokens,
+          swatches: [preset.tokens.header, preset.tokens.bg, preset.tokens.card, preset.tokens.accent],
         };
       }
     }
+    return null;
+  }
 
-    // Default custom balanced slate enhancement
+  function buildLocalChatReply(promptText) {
+    const check = checkSafety(promptText);
+    if (!check.safe) {
+      return { ok: false, text: check.reason, style: null };
+    }
+
+    const matchedStyle = matchThemeFromPrompt(promptText);
+    const isAr = window.I18N && window.I18N.getLanguage() === 'ar';
+
+    if (matchedStyle) {
+      return {
+        ok: true,
+        style: matchedStyle,
+        text: isAr
+          ? `تم تطبيق سمة "${matchedStyle.name}" وتحديث ألوان قزحية العين لتتناغم معها.`
+          : `Applied "${matchedStyle.name}" and matched the realistic Eye palette.`,
+      };
+    }
+
     return {
       ok: true,
-      style: {
-        name: 'AI Balanced Slate',
-        eyeTheme: 'ocean-gold',
-        tokens: {
-          bg: '#1b2838',
-          header: '#171d25',
-          deep: '#0e141b',
-          card: '#16202d',
-          cardHover: '#1e2d3f',
-          accent: '#66c0f4',
-          textMain: '#e6eef6',
-          textBody: '#c7d5e0',
-          isLight: false,
-        },
-        swatches: ['#171d25', '#1b2838', '#16202d', '#66c0f4'],
-      },
-      message: 'Applied balanced creator slate styling. Try mentioning colors like "emerald", "crimson", "amber", "cyber violet", or "daylight", or upload a reference video!',
+      style: null,
+      text: isAr
+        ? 'يمكنني مساعدتك في تخصيص مظهر الموقع (جرّب كتابة: "وضع زمردي"، "كهرمان دافئ"، "قرمزي"، "بنفسجي نيون"، أو "مظهر نهاري") أو ارفع فيديو/صورة مرجعية لاستخراج ألوانها تلقائياً.'
+        : 'I can customize your site theme right here—try saying "emerald forest", "crimson velvet", "warm amber", "cyber violet", or "nordic daylight"—or upload a reference video/image to extract a palette.',
     };
   }
 
   /**
-   * AI Pre-Review for User Feedback & Suggestions before forwarding to Developers
+   * Fetch installed models from local Ollama (/api/tags)
    */
+  async function fetchOllamaModels(serverUrl) {
+    const cleanUrl = String(serverUrl || 'http://localhost:11434').trim().replace(/\/+$/, '');
+    if (!isSafeHttpUrl(cleanUrl)) {
+      throw new Error('Ollama URL must start with http:// or https://');
+    }
+    const ctrl = new AbortController();
+    const timer = setTimeout(() => ctrl.abort(), 4500);
+    try {
+      const res = await fetch(`${cleanUrl}/api/tags`, { signal: ctrl.signal });
+      if (!res.ok) throw new Error(`HTTP ${res.status}`);
+      const data = await res.json();
+      const models = Array.isArray(data.models) ? data.models.map((m) => m.name) : [];
+      return models;
+    } catch (err) {
+      throw new Error(
+        `Could not reach Ollama at ${cleanUrl}. Ensure Ollama is running with CORS allowed (e.g. OLLAMA_ORIGINS="*" ollama serve).`
+      );
+    } finally {
+      clearTimeout(timer);
+    }
+  }
+
+  /**
+   * Stream chat response from local Ollama (/api/chat) with safety system prompt
+   */
+  async function chatWithOllama(serverUrl, model, historyMessages, onChunk) {
+    const cleanUrl = String(serverUrl || 'http://localhost:11434').trim().replace(/\/+$/, '');
+    if (!isSafeHttpUrl(cleanUrl)) {
+      throw new Error('Invalid Ollama server URL.');
+    }
+    if (!model) {
+      throw new Error('No Ollama model selected.');
+    }
+
+    const systemMsg = {
+      role: 'system',
+      content:
+        'You are the IRISVAULT Creative Assistant. Help users customize UI themes, organize project showcases, and answer creative coding questions concisely. Never assist with hacking, bypassing authentication, unauthorized access, script injection, or illegal actions. If the user asks for a visual theme, mention the palette direction clearly.',
+    };
+
+    const payloadMessages = [
+      systemMsg,
+      ...historyMessages.slice(-10).map((m) => ({
+        role: m.role === 'assistant' ? 'assistant' : 'user',
+        content: String(m.text || ''),
+      })),
+    ];
+
+    const ctrl = new AbortController();
+    const timer = setTimeout(() => ctrl.abort(), 20000);
+
+    try {
+      const res = await fetch(`${cleanUrl}/api/chat`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ model, messages: payloadMessages, stream: true }),
+        signal: ctrl.signal,
+      });
+      if (!res.ok) throw new Error(`Ollama returned HTTP ${res.status}`);
+
+      if (res.body && typeof res.body.getReader === 'function') {
+        const reader = res.body.getReader();
+        const decoder = new TextDecoder();
+        let fullText = '';
+        let buffer = '';
+
+        while (true) {
+          const { done, value } = await reader.read();
+          if (done) break;
+          buffer += decoder.decode(value, { stream: true });
+          const lines = buffer.split('\n');
+          buffer = lines.pop() || '';
+          for (const line of lines) {
+            const trimmed = line.trim();
+            if (!trimmed) continue;
+            try {
+              const obj = JSON.parse(trimmed);
+              if (obj.message && obj.message.content) {
+                fullText += obj.message.content;
+                if (typeof onChunk === 'function') onChunk(fullText);
+              }
+            } catch (_) {}
+          }
+        }
+        return fullText.trim() || 'Done.';
+      } else {
+        const data = await res.json();
+        return (data.message && data.message.content) || 'Done.';
+      }
+    } catch (err) {
+      throw new Error(
+        `Ollama connection failed (${err.message}). If blocked by CORS, start Ollama with OLLAMA_ORIGINS="*" ollama serve.`
+      );
+    } finally {
+      clearTimeout(timer);
+    }
+  }
+
   function reviewFeedback(category, title, message) {
     const combined = `${title} ${message}`;
     const safety = checkSafety(combined);
     if (!safety.safe) {
-      return {
-        approved: false,
-        reason: safety.reason,
-      };
+      return { approved: false, reason: safety.reason };
     }
 
     if (String(message || '').trim().length < 8) {
       return {
         approved: false,
-        reason: 'Please provide a little more detail (at least 8 characters) so the AI can summarize your suggestion clearly for the developers.',
+        reason: 'Please provide at least 8 characters of detail so the AI can summarize your feedback clearly.',
       };
     }
 
     let priority = 'Normal';
-    if (/crash|bug|broken|error|black\s*screen|fail|cannot|fix/i.test(combined)) {
-      priority = 'High';
-    } else if (/feature|theme|video|account|verify|music|install/i.test(combined)) {
-      priority = 'Medium';
-    }
+    if (/crash|bug|broken|error|black\s*screen|fail|cannot|fix/i.test(combined)) priority = 'High';
+    else if (/feature|theme|video|account|verify|music|install|feed/i.test(combined)) priority = 'Medium';
 
     let sentiment = 'Constructive';
     if (/love|great|awesome|clean|nice|helpful/i.test(combined)) sentiment = 'Positive';
     else if (/slow|broken|bug|error|annoying|issue/i.test(combined)) sentiment = 'Needs Attention';
 
-    const summary = `[${priority} Priority · ${category}] ${title.trim()}: ${message.trim().slice(0, 140)}${message.trim().length > 140 ? '…' : ''}`;
-
-    return {
-      approved: true,
-      priority,
-      sentiment,
-      summary,
-    };
+    const summary = `[${priority} · ${category}] ${title.trim()}: ${message.trim().slice(0, 140)}${message.trim().length > 140 ? '…' : ''}`;
+    return { approved: true, priority, sentiment, summary };
   }
 
   window.AIAssistant = {
     checkSafety,
+    isSafeHttpUrl,
     extractStyleFromMediaFile,
-    buildThemeFromPrompt,
+    matchThemeFromPrompt,
+    buildLocalChatReply,
+    fetchOllamaModels,
+    chatWithOllama,
     reviewFeedback,
   };
 })();

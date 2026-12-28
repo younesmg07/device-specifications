@@ -1,7 +1,11 @@
 (() => {
   'use strict';
 
+  const IS_PRODUCTION = true;
   const SESSION_KEY = 'irisvault_session_uid';
+  const MAX_IMAGE_BYTES = 10 * 1024 * 1024;
+  const MAX_VIDEO_BYTES = 100 * 1024 * 1024;
+  const MAX_FILE_BYTES = 50 * 1024 * 1024;
 
   function safeStorageGet(k) {
     try { return localStorage.getItem(k); } catch (_) { return null; }
@@ -11,6 +15,32 @@
   }
   function safeStorageRemove(k) {
     try { localStorage.removeItem(k); } catch (_) {}
+  }
+
+  function escapeHtml(str) {
+    return String(str || '')
+      .replace(/&/g, '&amp;')
+      .replace(/</g, '&lt;')
+      .replace(/>/g, '&gt;')
+      .replace(/"/g, '&quot;')
+      .replace(/'/g, '&#39;');
+  }
+
+  function isSafeUrl(url) {
+    const s = String(url || '').trim();
+    if (!s) return false;
+    return (
+      s.startsWith('blob:') ||
+      s.startsWith('https://') ||
+      s.startsWith('http://') ||
+      s.startsWith('data:image/') ||
+      s.startsWith('data:video/')
+    );
+  }
+
+  function safeHexColor(color, fallback = '#287a94') {
+    const c = String(color || '').trim();
+    return /^#[0-9a-fA-F]{6}$/.test(c) ? c : fallback;
   }
 
   const eyeCanvas = document.getElementById('eye-canvas');
@@ -24,10 +54,12 @@
   const authBg = new window.AuthInteractiveBg(document.getElementById('auth-bg-canvas'));
   const music = new window.AutoMusicPlayer();
   const db = new window.ShowcaseDB();
+  const { t, setLanguage, getLanguage, applyTranslationsToDom } = window.I18N;
 
   // Intro & Auth DOM
   const introSkip = document.getElementById('intro-skip');
   const authOverlay = document.getElementById('auth-overlay');
+  const authLangToggle = document.getElementById('auth-lang-toggle');
   const authBtnBgm = document.getElementById('auth-btn-bgm');
   const authBgmBars = document.getElementById('auth-bgm-bars');
   const authBgmLabel = document.getElementById('auth-bgm-label');
@@ -37,12 +69,12 @@
   const loginIdentity = document.getElementById('login-identity');
   const loginPassword = document.getElementById('login-password');
   const loginError = document.getElementById('login-error');
-  const authQuickUsers = document.getElementById('auth-quick-users');
 
   const regDisplay = document.getElementById('reg-display');
   const regUsername = document.getElementById('reg-username');
   const regEmail = document.getElementById('reg-email');
   const regSendCode = document.getElementById('reg-send-code');
+  const regCodeField = document.getElementById('reg-code-field');
   const regVerifyCode = document.getElementById('reg-verify-code');
   const regVerifyNotice = document.getElementById('reg-verify-notice');
   const regRole = document.getElementById('reg-role');
@@ -51,6 +83,7 @@
   const regConfirm = document.getElementById('reg-confirm');
   const regSwatches = Array.from(document.querySelectorAll('#reg-swatches .swatch'));
   const registerError = document.getElementById('register-error');
+  const regSubmitBtn = document.getElementById('reg-submit-btn');
 
   // Header & Nav DOM
   const brandEyeTrigger = document.getElementById('brand-eye-trigger');
@@ -58,13 +91,18 @@
   const navDlCount = document.getElementById('nav-dl-count');
   const navFavCount = document.getElementById('nav-fav-count');
   const searchInput = document.getElementById('search-input');
+  const btnLangToggle = document.getElementById('btn-lang-toggle');
   const btnOpenAi = document.getElementById('btn-open-ai');
   const btnOpenFeedback = document.getElementById('btn-open-feedback');
   const btnInstallApp = document.getElementById('btn-install-app');
+  const btnNotifications = document.getElementById('btn-notifications');
+  const notifBadge = document.getElementById('notif-badge');
+  const notifDropdown = document.getElementById('notif-dropdown');
+  const notifList = document.getElementById('notif-list');
+  const btnMarkAllRead = document.getElementById('btn-mark-all-read');
   const btnBgm = document.getElementById('btn-bgm');
   const bgmBars = document.getElementById('bgm-bars');
   const bgmLabel = document.getElementById('bgm-label');
-  const bgmUpload = document.getElementById('bgm-upload');
   const btnOpenPublish = document.getElementById('btn-open-publish');
 
   const btnUserMenu = document.getElementById('btn-user-menu');
@@ -74,10 +112,12 @@
   const ddDisplayName = document.getElementById('dd-display-name');
   const ddEmail = document.getElementById('dd-email');
   const ddUserList = document.getElementById('dd-user-list');
+  const toastStack = document.getElementById('toast-stack');
 
   // Views
   const views = {
     store: document.getElementById('view-store'),
+    feed: document.getElementById('view-feed'),
     downloads: document.getElementById('view-downloads'),
     favorites: document.getElementById('view-favorites'),
     account: document.getElementById('view-account'),
@@ -95,6 +135,15 @@
   const sortSelect = document.getElementById('sort-select');
   const projectGrid = document.getElementById('project-grid');
 
+  // Feed & Comments DOM
+  const feedContainer = document.getElementById('feed-container');
+  const commentsDrawer = document.getElementById('comments-drawer');
+  const commentsDrawerTitle = document.getElementById('comments-drawer-title');
+  const commentsClose = document.getElementById('comments-close');
+  const commentsList = document.getElementById('comments-list');
+  const commentsForm = document.getElementById('comments-form');
+  const commentInput = document.getElementById('comment-input');
+
   // Downloads & Favorites DOM
   const dlFilterTabs = Array.from(document.querySelectorAll('#dl-filter-tabs .cat-tab'));
   const dlSummary = document.getElementById('dl-summary');
@@ -106,20 +155,25 @@
   const favoritesGrid = document.getElementById('favorites-grid');
   const btnFavBrowse = document.getElementById('btn-fav-browse');
 
-  // Account & Settings DOM
+  // Account DOM
   const accountHeroCard = document.getElementById('account-hero-card');
   const accountTabs = Array.from(document.querySelectorAll('#account-tabs .cat-tab'));
   const accPanels = {
     'past-projects': document.getElementById('acc-panel-past-projects'),
     users: document.getElementById('acc-panel-users'),
-    settings: document.getElementById('acc-panel-settings'),
   };
   const accountProjectsGrid = document.getElementById('account-projects-grid');
   const usersGrid = document.getElementById('users-grid');
   const btnAccNewProject = document.getElementById('btn-acc-new-project');
   const btnAccAddUser = document.getElementById('btn-acc-add-user');
+  const btnAccOpenSettings = document.getElementById('btn-acc-open-settings');
 
-  // Settings Forms
+  // Standalone Settings Modal DOM
+  const settingsModal = document.getElementById('settings-modal');
+  const settingsClose = document.getElementById('settings-close');
+  const settingsNavBtns = Array.from(document.querySelectorAll('#settings-sidebar .settings-nav-btn'));
+  const settingsPanels = Array.from(document.querySelectorAll('[data-set-panel]'));
+
   const settingsProfileForm = document.getElementById('settings-profile-form');
   const setDisplayName = document.getElementById('set-display-name');
   const setUsername = document.getElementById('set-username');
@@ -131,17 +185,23 @@
   const setSwatches = Array.from(document.querySelectorAll('#set-swatches .swatch'));
   const profileSaveMsg = document.getElementById('profile-save-msg');
 
-  const settingsPrefsForm = document.getElementById('settings-prefs-form');
+  const settingsAppearanceForm = document.getElementById('settings-appearance-form');
   const setSiteTheme = document.getElementById('set-site-theme');
   const setEyeTheme = document.getElementById('set-eye-theme');
   const setGazeEnabled = document.getElementById('set-gaze-enabled');
   const setPlayIntro = document.getElementById('set-play-intro');
-  const setMusicAutoplay = document.getElementById('set-music-autoplay');
-  const setMusicVolume = document.getElementById('set-music-volume');
-  const setVolLabel = document.getElementById('set-vol-label');
   const btnSettingsAi = document.getElementById('btn-settings-ai');
   const btnReplayIntro = document.getElementById('btn-replay-intro');
-  const prefsSaveMsg = document.getElementById('prefs-save-msg');
+  const appearanceSaveMsg = document.getElementById('appearance-save-msg');
+
+  const settingsAudioForm = document.getElementById('settings-audio-form');
+  const setMusicAutoplay = document.getElementById('set-music-autoplay');
+  const setMusicMuted = document.getElementById('set-music-muted');
+  const setMusicVolume = document.getElementById('set-music-volume');
+  const setVolLabel = document.getElementById('set-vol-label');
+  const setAudioUpload = document.getElementById('set-audio-upload');
+  const setAudioStatus = document.getElementById('set-audio-status');
+  const audioSaveMsg = document.getElementById('audio-save-msg');
 
   const settingsSecurityForm = document.getElementById('settings-security-form');
   const secVerifyBox = document.getElementById('sec-verify-box');
@@ -153,6 +213,16 @@
   const btnExportBackup = document.getElementById('btn-export-backup');
   const btnDeleteAccount = document.getElementById('btn-delete-account');
 
+  const setLanguageSelect = document.getElementById('set-language-select');
+
+  const settingsAiForm = document.getElementById('settings-ai-form');
+  const setOllamaEnabled = document.getElementById('set-ollama-enabled');
+  const setOllamaUrl = document.getElementById('set-ollama-url');
+  const btnFetchOllama = document.getElementById('btn-fetch-ollama');
+  const setOllamaModel = document.getElementById('set-ollama-model');
+  const ollamaStatusMsg = document.getElementById('ollama-status-msg');
+  const aiSettingsMsg = document.getElementById('ai-settings-msg');
+
   // Detail & Publish Modals
   const detailModal = document.getElementById('detail-modal');
   const detailClose = document.getElementById('detail-close');
@@ -163,6 +233,7 @@
   const publishCancel = document.getElementById('publish-cancel');
   const publishHeading = document.getElementById('publish-heading');
   const publishForm = document.getElementById('publish-form');
+  const publishError = document.getElementById('publish-error');
   const formId = document.getElementById('form-project-id');
   const formTitle = document.getElementById('form-title');
   const formVersion = document.getElementById('form-version');
@@ -180,20 +251,20 @@
   const galleryStatus = document.getElementById('gallery-status');
   const filesStatus = document.getElementById('files-status');
 
-  // AI Appearance Modal DOM
+  // AI Chat Modal DOM
   const aiModal = document.getElementById('ai-modal');
   const aiClose = document.getElementById('ai-close');
-  const aiDone = document.getElementById('ai-done');
-  const aiPromptForm = document.getElementById('ai-prompt-form');
-  const aiPromptInput = document.getElementById('ai-prompt-input');
-  const aiMediaInput = document.getElementById('ai-media-input');
-  const aiMediaStatus = document.getElementById('ai-media-status');
-  const aiResultBox = document.getElementById('ai-result-box');
-  const aiResultMsg = document.getElementById('ai-result-msg');
-  const aiExtractedSwatches = document.getElementById('ai-extracted-swatches');
+  const aiEngineBadge = document.getElementById('ai-engine-badge');
+  const aiOpenSettings = document.getElementById('ai-open-settings');
   const aiResetTheme = document.getElementById('ai-reset-theme');
+  const aiClearChat = document.getElementById('ai-clear-chat');
+  const aiChatMessages = document.getElementById('ai-chat-messages');
+  const aiQuickChips = document.getElementById('ai-quick-chips');
+  const aiChatForm = document.getElementById('ai-chat-form');
+  const aiChatInput = document.getElementById('ai-chat-input');
+  const aiMediaInput = document.getElementById('ai-media-input');
 
-  // Feedback Modal DOM
+  // Feedback & Install DOM
   const feedbackModal = document.getElementById('feedback-modal');
   const fbClose = document.getElementById('fb-close');
   const fbCancel = document.getElementById('fb-cancel');
@@ -203,7 +274,6 @@
   const fbMessage = document.getElementById('fb-message');
   const fbAiResult = document.getElementById('fb-ai-result');
 
-  // Install Modal DOM
   const installModal = document.getElementById('install-modal');
   const installClose = document.getElementById('install-close');
   const installOk = document.getElementById('install-ok');
@@ -214,8 +284,12 @@
   const adminGateClose = document.getElementById('admin-gate-close');
   const adminGateCancel = document.getElementById('admin-gate-cancel');
   const adminGateForm = document.getElementById('admin-gate-form');
+  const adminGateDesc = document.getElementById('admin-gate-desc');
   const adminPassInput = document.getElementById('admin-pass-input');
+  const adminPassConfirmWrap = document.getElementById('admin-pass-confirm-wrap');
+  const adminPassConfirm = document.getElementById('admin-pass-confirm');
   const adminGateError = document.getElementById('admin-gate-error');
+  const adminGateSubmit = document.getElementById('admin-gate-submit');
 
   const adminModal = document.getElementById('admin-modal');
   const adminClose = document.getElementById('admin-close');
@@ -237,14 +311,22 @@
   const admNewPass = document.getElementById('adm-new-pass');
   const admConfigMsg = document.getElementById('adm-config-msg');
 
-  // State
+  // App State
   let projects = [];
   let users = [];
+  let follows = [];
+  let likes = [];
+  let comments = [];
+  let notifications = [];
   let feedbackList = [];
+  let chatMessages = [];
   let adminConfig = null;
+  let isAdminSession = false;
   let currentUser = null;
   let currentView = 'store';
   let currentAccTab = 'past-projects';
+  let currentSettingsTab = 'profile';
+  let activeCommentProjectId = null;
   let dlFilter = 'all';
   let featuredIndex = 0;
   let activeCategory = 'All';
@@ -252,11 +334,11 @@
   let sortMode = 'newest';
   let regSelectedColor = '#287a94';
   let setSelectedColor = '#287a94';
-  let pendingVerification = null; // { email, code, expiresAt }
+  let pendingVerification = null;
   let deferredInstallPrompt = null;
   const objectUrlCache = new Map();
 
-  // ==================== EYE & PWA INSTALL ====================
+  // ==================== EYE & PWA ====================
   function animateEye(now) {
     if (currentView === 'store' && authOverlay.hidden) {
       eyeRenderer.render(now);
@@ -283,8 +365,8 @@
     }
     installEnvNote.textContent =
       location.protocol === 'file:'
-        ? 'Note: One-click browser install prompts require serving over http://localhost or https://, or using your browser menu.'
-        : 'Tip: In Chrome or Edge, you can also click the Install icon at the right edge of the address bar.';
+        ? 'Note: One-click browser install prompts require serving over http://localhost or https://.'
+        : 'Tip: In Chrome or Edge, you can also click the Install icon in the address bar.';
     installModal.hidden = false;
   }
 
@@ -293,14 +375,109 @@
   installClose.addEventListener('click', () => (installModal.hidden = true));
   installOk.addEventListener('click', () => (installModal.hidden = true));
 
+  // ==================== TOASTS & NOTIFICATIONS ====================
+  function showToast(text) {
+    const el = document.createElement('div');
+    el.className = 'toast-item';
+    el.textContent = text;
+    toastStack.appendChild(el);
+    setTimeout(() => {
+      el.remove();
+    }, 3400);
+  }
+
+  async function pushNotification(targetUserId, type, project = null) {
+    if (!currentUser || !targetUserId || targetUserId === currentUser.id) return;
+    const notif = {
+      id: `notif-${Date.now()}-${Math.random().toString(36).slice(2, 7)}`,
+      targetUserId,
+      actorId: currentUser.id,
+      actorName: currentUser.displayName,
+      type,
+      projectId: project ? project.id : '',
+      projectTitle: project ? project.title : '',
+      read: false,
+      createdAt: Date.now(),
+    };
+    await db.saveNotification(notif);
+    notifications.unshift(notif);
+    renderNotifications();
+  }
+
+  function formatNotifText(n) {
+    const actor = n.actorName || 'Someone';
+    if (n.type === 'follow') return `${actor} ${t('notifFollow')}`;
+    if (n.type === 'like') return `${actor} ${t('notifLike')} "${n.projectTitle}"`;
+    if (n.type === 'favorite') return `${actor} ${t('notifFavorite')} "${n.projectTitle}"`;
+    if (n.type === 'comment') return `${actor} ${t('notifComment')} "${n.projectTitle}"`;
+    return `${actor} interacted with your content`;
+  }
+
+  function renderNotifications() {
+    if (!currentUser) {
+      notifBadge.hidden = true;
+      notifList.innerHTML = '';
+      return;
+    }
+    const mine = notifications.filter((n) => n.targetUserId === currentUser.id);
+    const unreadCount = mine.filter((n) => !n.read).length;
+    notifBadge.hidden = unreadCount === 0;
+    notifBadge.textContent = String(unreadCount);
+
+    notifList.innerHTML = mine.length
+      ? mine
+          .slice(0, 20)
+          .map(
+            (n) => `
+          <button type="button" class="notif-item ${n.read ? '' : 'unread'}" data-nid="${escapeHtml(n.id)}" data-proj-id="${escapeHtml(n.projectId || '')}">
+            <span>${escapeHtml(formatNotifText(n))}</span>
+            <small>${escapeHtml(new Date(n.createdAt).toLocaleString())}</small>
+          </button>
+        `
+          )
+          .join('')
+      : `<p class="meta-pill" style="padding:12px;text-align:center;">${escapeHtml(t('noNotifications'))}</p>`;
+
+    notifList.querySelectorAll('.notif-item').forEach((btn) => {
+      btn.addEventListener('click', async () => {
+        const item = notifications.find((x) => x.id === btn.dataset.nid);
+        if (item && !item.read) {
+          item.read = true;
+          await db.saveNotification(item);
+          renderNotifications();
+        }
+        notifDropdown.hidden = true;
+        if (btn.dataset.projId) openDetailModal(btn.dataset.projId);
+      });
+    });
+  }
+
+  btnNotifications.addEventListener('click', (e) => {
+    e.stopPropagation();
+    userDropdown.hidden = true;
+    notifDropdown.hidden = !notifDropdown.hidden;
+  });
+
+  btnMarkAllRead.addEventListener('click', async (e) => {
+    e.stopPropagation();
+    if (!currentUser) return;
+    const mine = notifications.filter((n) => n.targetUserId === currentUser.id && !n.read);
+    for (const n of mine) {
+      n.read = true;
+      await db.saveNotification(n);
+    }
+    renderNotifications();
+  });
+
   // ==================== MUSIC SYNC ACROSS ALL PAGES ====================
   function updateMusicButtons(playing, muted) {
     const isOff = muted || !playing;
-    const label = muted ? 'Muted' : 'Music On';
+    const label = muted ? t('musicMuted') : t('musicOn');
     bgmBars.classList.toggle('paused', isOff);
     bgmLabel.textContent = label;
     authBgmBars.classList.toggle('paused', isOff);
     authBgmLabel.textContent = label;
+    if (setMusicMuted) setMusicMuted.checked = Boolean(muted);
   }
 
   music.onStateChange = ({ playing, muted }) => updateMusicButtons(playing, muted);
@@ -308,14 +485,30 @@
 
   btnBgm.addEventListener('click', () => music.toggleMute());
   authBtnBgm.addEventListener('click', () => music.toggleMute());
-  bgmUpload.addEventListener('change', (e) => {
-    const file = e.target.files && e.target.files[0];
-    if (file) music.loadCustomTrack(file);
-  });
+
+  // ==================== LANGUAGE / RTL SWITCHING ====================
+  async function applyAppLanguage(lang, persistToUser = true) {
+    const actual = setLanguage(lang);
+    btnLangToggle.textContent = actual === 'ar' ? 'EN / العربية' : 'EN / ع';
+    authLangToggle.textContent = actual === 'ar' ? 'English' : 'العربية';
+    if (setLanguageSelect) setLanguageSelect.value = actual;
+
+    if (persistToUser && currentUser) {
+      currentUser.settings = currentUser.settings || {};
+      currentUser.settings.language = actual;
+      await db.saveUser(currentUser);
+    }
+    updateMusicButtons(music.isPlaying, music.muted);
+    refreshAll();
+  }
+
+  btnLangToggle.addEventListener('click', () => applyAppLanguage(getLanguage() === 'en' ? 'ar' : 'en', true));
+  authLangToggle.addEventListener('click', () => applyAppLanguage(getLanguage() === 'en' ? 'ar' : 'en', false));
+  setLanguageSelect.addEventListener('change', () => applyAppLanguage(setLanguageSelect.value, true));
 
   // ==================== THEME ENGINE ====================
   const THEME_EYE_BG = {
-    'steam-slate': { hex: '#0e141b', rgb: [14, 20, 27] },
+    'steam-slate': { hex: '#0a1017', rgb: [10, 16, 23] },
     'obsidian-emerald': { hex: '#070d0b', rgb: [7, 13, 11] },
     'midnight-crimson': { hex: '#0b0609', rgb: [11, 6, 9] },
     'amber-studio': { hex: '#0c0907', rgb: [12, 9, 7] },
@@ -323,8 +516,7 @@
   };
 
   function hexToRgbArray(hex) {
-    const clean = String(hex || '').replace('#', '');
-    if (clean.length !== 6) return [14, 20, 27];
+    const clean = safeHexColor(hex, '#0a1017').slice(1);
     return [
       parseInt(clean.slice(0, 2), 16),
       parseInt(clean.slice(2, 4), 16),
@@ -354,17 +546,17 @@
 
     if (customTokens) {
       root.setAttribute('data-site-theme', customTokens.isLight ? 'nordic-daylight' : 'custom-ai');
-      root.style.setProperty('--steam-header', customTokens.header);
-      root.style.setProperty('--steam-bg', customTokens.bg);
-      root.style.setProperty('--steam-bg-top', customTokens.cardHover);
-      root.style.setProperty('--steam-bg-bottom', customTokens.deep);
-      root.style.setProperty('--steam-deep', customTokens.deep);
-      root.style.setProperty('--steam-card', customTokens.card);
-      root.style.setProperty('--steam-card-hover', customTokens.cardHover);
-      root.style.setProperty('--steam-cyan', customTokens.accent);
-      root.style.setProperty('--text-main', customTokens.textMain);
-      root.style.setProperty('--text-body', customTokens.textBody);
-      eyeRenderer.setBackgroundColor(customTokens.deep, hexToRgbArray(customTokens.deep));
+      root.style.setProperty('--steam-header', safeHexColor(customTokens.header, '#0e141c'));
+      root.style.setProperty('--steam-bg', safeHexColor(customTokens.bg, '#101824'));
+      root.style.setProperty('--steam-bg-top', safeHexColor(customTokens.cardHover, '#1a2a3f'));
+      root.style.setProperty('--steam-bg-bottom', safeHexColor(customTokens.deep, '#0a1017'));
+      root.style.setProperty('--steam-deep', safeHexColor(customTokens.deep, '#0a1017'));
+      root.style.setProperty('--steam-card', safeHexColor(customTokens.card, '#15202e'));
+      root.style.setProperty('--steam-card-hover', safeHexColor(customTokens.cardHover, '#1c2a3c'));
+      root.style.setProperty('--steam-cyan', safeHexColor(customTokens.accent, '#58b9f5'));
+      root.style.setProperty('--text-main', safeHexColor(customTokens.textMain, '#eef4fb'));
+      root.style.setProperty('--text-body', safeHexColor(customTokens.textBody, '#c4d3e3'));
+      eyeRenderer.setBackgroundColor(safeHexColor(customTokens.deep, '#0a1017'), hexToRgbArray(customTokens.deep));
     } else {
       const key = THEME_EYE_BG[themeKey] ? themeKey : 'steam-slate';
       root.setAttribute('data-site-theme', key);
@@ -385,9 +577,13 @@
     if (s.musicAutoplay === false && !music.muted) {
       music.setMuted(true);
     }
+    if (s.language && s.language !== getLanguage()) {
+      setLanguage(s.language);
+    }
+    updateAiEngineBadge();
   }
 
-  // ==================== UTILITIES ====================
+  // ==================== HELPERS ====================
   function formatBytes(bytes) {
     if (!bytes || bytes <= 0) return '0 B';
     const units = ['B', 'KB', 'MB', 'GB'];
@@ -400,17 +596,9 @@
     return `${val < 10 && idx > 0 ? val.toFixed(1) : Math.round(val)} ${units[idx]}`;
   }
 
-  function escapeHtml(str) {
-    return String(str || '')
-      .replace(/&/g, '&amp;')
-      .replace(/</g, '&lt;')
-      .replace(/>/g, '&gt;')
-      .replace(/"/g, '&quot;');
-  }
-
   function resolveBlobUrl(key, blobOrUrl) {
     if (!blobOrUrl) return '';
-    if (typeof blobOrUrl === 'string') return blobOrUrl;
+    if (typeof blobOrUrl === 'string') return isSafeUrl(blobOrUrl) ? blobOrUrl : '';
     if (objectUrlCache.has(key)) return objectUrlCache.get(key);
     const url = URL.createObjectURL(blobOrUrl);
     objectUrlCache.set(key, url);
@@ -419,21 +607,27 @@
 
   function getCoverUrl(proj) {
     if (proj.coverBlob) return resolveBlobUrl(`${proj.id}:cover`, proj.coverBlob);
-    return proj.coverUrl || window.makeCoverSvg(proj.title, proj.category, '#18283b', '#0d141d', '#66c0f4');
+    const u = proj.coverUrl || window.makeCoverSvg(proj.title, proj.category, '#18283b', '#0d141d', '#66c0f4');
+    return isSafeUrl(u) ? u : '';
   }
 
   function getVideoUrl(proj) {
     if (proj.videoBlob) return resolveBlobUrl(`${proj.id}:video`, proj.videoBlob);
-    return proj.videoUrl || '';
+    return isSafeUrl(proj.videoUrl) ? proj.videoUrl : '';
   }
 
   function getGalleryUrls(proj) {
     const list = [];
     if (Array.isArray(proj.galleryBlobs)) {
-      proj.galleryBlobs.forEach((b, idx) => list.push(resolveBlobUrl(`${proj.id}:gal:${idx}`, b)));
+      proj.galleryBlobs.forEach((b, idx) => {
+        const u = resolveBlobUrl(`${proj.id}:gal:${idx}`, b);
+        if (u) list.push(u);
+      });
     }
     if (Array.isArray(proj.galleryUrls)) {
-      proj.galleryUrls.forEach((u) => list.push(u));
+      proj.galleryUrls.forEach((u) => {
+        if (isSafeUrl(u)) list.push(u);
+      });
     }
     return list;
   }
@@ -442,7 +636,9 @@
     if (!user) return '?';
     if (user.avatarBlob) {
       const src = resolveBlobUrl(`user:${user.id}:avatar`, user.avatarBlob);
-      return `<img src="${src}" alt="${escapeHtml(user.displayName)}" />`;
+      if (isSafeUrl(src)) {
+        return `<img src="${escapeHtml(src)}" alt="${escapeHtml(user.displayName)}" />`;
+      }
     }
     return escapeHtml((user.displayName || user.username || '?')[0].toUpperCase());
   }
@@ -452,6 +648,15 @@
     return parts.length > 1 ? parts.pop().slice(0, 8) : 'FILE';
   }
 
+  function canEditProject(proj) {
+    return Boolean(currentUser && proj && (proj.ownerId === currentUser.id || isAdminSession));
+  }
+
+  function canDeleteComment(comment) {
+    return Boolean(currentUser && comment && (comment.userId === currentUser.id || isAdminSession));
+  }
+
+  // ==================== SOCIAL HELPERS (FOLLOWS / LIKES / FAVORITES / COMMENTS) ====================
   function isFavorite(projectId) {
     return Boolean(currentUser && Array.isArray(currentUser.favorites) && currentUser.favorites.includes(projectId));
   }
@@ -459,18 +664,86 @@
   async function toggleFavorite(projectId) {
     if (!currentUser) return;
     const favs = new Set(currentUser.favorites || []);
-    if (favs.has(projectId)) favs.delete(projectId);
-    else favs.add(projectId);
+    const adding = !favs.has(projectId);
+    if (adding) favs.add(projectId);
+    else favs.delete(projectId);
     currentUser.favorites = Array.from(favs);
     await db.saveUser(currentUser);
+
+    if (adding) {
+      const proj = projects.find((p) => p.id === projectId);
+      if (proj) {
+        await pushNotification(proj.ownerId, 'favorite', proj);
+        showToast(`${t('savedBtn')}: "${proj.title}"`);
+      }
+    }
     refreshAll();
+  }
+
+  function isFollowing(targetUserId) {
+    if (!currentUser || !targetUserId) return false;
+    return follows.some((f) => f.followerId === currentUser.id && f.targetUserId === targetUserId);
+  }
+
+  function getFollowerCount(userId) {
+    return follows.filter((f) => f.targetUserId === userId).length;
+  }
+
+  function getFollowingCount(userId) {
+    return follows.filter((f) => f.followerId === userId).length;
+  }
+
+  async function toggleFollow(targetUserId) {
+    if (!currentUser || !targetUserId || targetUserId === currentUser.id) return;
+    const id = `${currentUser.id}::${targetUserId}`;
+    if (isFollowing(targetUserId)) {
+      await db.deleteFollow(id);
+      follows = follows.filter((f) => f.id !== id);
+    } else {
+      const rec = { id, followerId: currentUser.id, targetUserId, createdAt: Date.now() };
+      await db.saveFollow(rec);
+      follows.push(rec);
+      await pushNotification(targetUserId, 'follow', null);
+      const targetUser = users.find((u) => u.id === targetUserId);
+      if (targetUser) showToast(`${t('feedFollowing')} @${targetUser.username}`);
+    }
+    refreshAll();
+  }
+
+  function isLiked(projectId) {
+    if (!currentUser) return false;
+    return likes.some((l) => l.userId === currentUser.id && l.projectId === projectId);
+  }
+
+  function getLikeCount(projectId) {
+    return likes.filter((l) => l.projectId === projectId).length;
+  }
+
+  async function toggleLike(projectId) {
+    if (!currentUser) return;
+    const id = `${currentUser.id}::${projectId}`;
+    if (isLiked(projectId)) {
+      await db.deleteLike(id);
+      likes = likes.filter((l) => l.id !== id);
+    } else {
+      const rec = { id, userId: currentUser.id, projectId, createdAt: Date.now() };
+      await db.saveLike(rec);
+      likes.push(rec);
+      const proj = projects.find((p) => p.id === projectId);
+      if (proj) await pushNotification(proj.ownerId, 'like', proj);
+    }
+    refreshAll();
+  }
+
+  function getProjectComments(projectId) {
+    return comments.filter((c) => c.projectId === projectId);
   }
 
   async function downloadFileItem(fileObj, proj, idx) {
     let url = '';
     if (fileObj.blob) {
       url = resolveBlobUrl(`${proj.id}:file:${idx}:${fileObj.name}`, fileObj.blob);
-    } else if (fileObj.dataUrl) {
+    } else if (isSafeUrl(fileObj.dataUrl)) {
       url = fileObj.dataUrl;
     }
     if (!url) return;
@@ -498,8 +771,20 @@
   }
 
   // ==================== EMAIL VERIFICATION DISPATCHER ====================
+  function isEmailRelayConfigured() {
+    const cfg = adminConfig;
+    if (!cfg) return false;
+    if (cfg.deliveryMode === 'emailjs') {
+      return Boolean(cfg.emailjsServiceId && cfg.emailjsTemplateId && cfg.emailjsPublicKey);
+    }
+    if (cfg.deliveryMode === 'webhook') {
+      return Boolean(cfg.webhookUrl && window.AIAssistant.isSafeHttpUrl(cfg.webhookUrl));
+    }
+    return false;
+  }
+
   async function dispatchVerificationCode(targetEmail) {
-    const code = String(Math.floor(100000 + Math.random() * 900000));
+    const code = window.generateSecureOtp();
     pendingVerification = {
       email: targetEmail.toLowerCase(),
       code,
@@ -528,13 +813,14 @@
         if (res.ok) {
           return {
             ok: true,
-            text: `Verification code dispatched from ${fromEmail} to ${targetEmail}. Check your inbox.`,
+            sent: true,
+            text: `Verification code sent from ${fromEmail} to ${targetEmail}. Please check your inbox.`,
           };
         }
       } catch (_) {}
     }
 
-    if (cfg.deliveryMode === 'webhook' && cfg.webhookUrl) {
+    if (cfg.deliveryMode === 'webhook' && cfg.webhookUrl && window.AIAssistant.isSafeHttpUrl(cfg.webhookUrl)) {
       try {
         const res = await fetch(cfg.webhookUrl, {
           method: 'POST',
@@ -544,17 +830,23 @@
         if (res.ok) {
           return {
             ok: true,
-            text: `Verification code sent via relay from ${fromEmail} to ${targetEmail}.`,
+            sent: true,
+            text: `Verification code sent via relay from ${fromEmail} to ${targetEmail}. Please check your inbox.`,
           };
         }
       } catch (_) {}
     }
 
-    // Local preview fallback (works offline/static without an external mail relay)
-    return {
-      ok: true,
-      text: `Verification email prepared from ${fromEmail} → ${targetEmail}. Preview Code: ${code} (configure EmailJS/Webhook in Admin for live inbox delivery).`,
-    };
+    // Production security: NEVER render or leak the verification code on screen!
+    if (IS_PRODUCTION) {
+      return {
+        ok: false,
+        sent: false,
+        text: `Live email delivery is not configured yet in Developer Admin (EmailJS or Webhook). Your account can be registered as Unverified until a developer configures the email relay.`,
+      };
+    }
+
+    return { ok: true, sent: true, text: `Verification code dispatched to ${targetEmail}.` };
   }
 
   // ==================== AUTH & MULTI-USER ====================
@@ -563,6 +855,8 @@
     safeStorageSet(SESSION_KEY, user.id);
     applyUserPreferences(user);
     hideAuthOverlay();
+    chatMessages = await db.getChatHistory(user.id);
+    renderChatMessages();
     if (openView) switchView(openView);
     refreshAll();
 
@@ -573,11 +867,19 @@
     }
   }
 
+  function syncRegisterVerificationUi() {
+    const relayReady = isEmailRelayConfigured();
+    regCodeField.hidden = !relayReady;
+    regVerifyCode.required = relayReady;
+    regSubmitBtn.setAttribute('data-i18n', relayReady ? 'verifyAndCreateBtn' : 'createAccountBtn');
+    regSubmitBtn.textContent = t(relayReady ? 'verifyAndCreateBtn' : 'createAccountBtn');
+  }
+
   function showAuthOverlay(defaultTab = 'login') {
     authOverlay.hidden = false;
     authBg.start();
     switchAuthTab(defaultTab);
-    renderAuthQuickUsers();
+    syncRegisterVerificationUi();
   }
 
   function hideAuthOverlay() {
@@ -591,26 +893,7 @@
     registerForm.hidden = tab !== 'register';
     loginError.hidden = true;
     registerError.hidden = true;
-  }
-
-  function renderAuthQuickUsers() {
-    authQuickUsers.innerHTML = users
-      .map(
-        (u) => `
-        <button type="button" class="quick-user-chip" data-uid="${escapeHtml(u.id)}">
-          <span class="user-avatar-sm" style="background:${escapeHtml(u.avatarColor || '#287a94')}">${getUserAvatarHtml(u)}</span>
-          <span><strong>${escapeHtml(u.displayName)}</strong> <small>@${escapeHtml(u.username)}</small></span>
-        </button>
-      `
-      )
-      .join('');
-
-    authQuickUsers.querySelectorAll('.quick-user-chip').forEach((btn) => {
-      btn.addEventListener('click', () => {
-        const u = users.find((x) => x.id === btn.dataset.uid);
-        if (u) setActiveUser(u, null, true);
-      });
-    });
+    if (tab === 'register') syncRegisterVerificationUi();
   }
 
   authTabs.forEach((btn) => {
@@ -621,7 +904,7 @@
     sw.addEventListener('click', () => {
       regSwatches.forEach((s) => s.classList.remove('active'));
       sw.classList.add('active');
-      regSelectedColor = sw.dataset.color;
+      regSelectedColor = safeHexColor(sw.dataset.color, '#287a94');
     });
   });
 
@@ -629,7 +912,7 @@
     registerError.hidden = true;
     const email = regEmail.value.trim();
     if (!email || !email.includes('@')) {
-      registerError.textContent = 'Enter a valid email address first to receive your verification code.';
+      registerError.textContent = t('errInvalidEmail');
       registerError.hidden = false;
       return;
     }
@@ -643,19 +926,19 @@
     loginError.hidden = true;
     const ident = loginIdentity.value.trim().toLowerCase();
     const pw = loginPassword.value;
-    const pwHash = await window.hashPassword(pw);
-    const match = users.find(
-      (u) =>
-        (u.username.toLowerCase() === ident || u.email.toLowerCase() === ident) &&
-        u.passwordHash === pwHash
+
+    const candidate = users.find(
+      (u) => u.username.toLowerCase() === ident || u.email.toLowerCase() === ident
     );
-    if (!match) {
-      loginError.textContent = 'Invalid username/email or password. (Demo password: demo1234, or click a quick account below.)';
+    const valid = candidate ? await window.verifyPassword(pw, candidate.passwordHash) : false;
+
+    if (!valid) {
+      loginError.textContent = t('errInvalidLogin');
       loginError.hidden = false;
       return;
     }
     loginForm.reset();
-    await setActiveUser(match, null, true);
+    await setActiveUser(candidate, null, true);
   });
 
   registerForm.addEventListener('submit', async (e) => {
@@ -666,32 +949,44 @@
     const email = regEmail.value.trim().toLowerCase();
     const enteredCode = regVerifyCode.value.trim();
     const role = regRole.value.trim() || 'Creator & Developer';
-    const bio = regBio.value.trim() || 'Building and sharing releases on IrisVault.';
+    const bio = regBio.value.trim() || 'Building and sharing releases on IRISVAULT.';
     const pw = regPassword.value;
     const confirm = regConfirm.value;
 
-    if (!pendingVerification || pendingVerification.email !== email) {
-      registerError.textContent = 'Click "Send Code" first to receive a 6-digit verification code for your email.';
-      registerError.hidden = false;
-      return;
+    const relayReady = isEmailRelayConfigured();
+    let isVerified = false;
+
+    if (relayReady) {
+      if (!pendingVerification || pendingVerification.email !== email) {
+        registerError.textContent = t('errVerifyRequired');
+        registerError.hidden = false;
+        return;
+      }
+      if (Date.now() > pendingVerification.expiresAt) {
+        registerError.textContent = t('errVerifyExpired');
+        registerError.hidden = false;
+        return;
+      }
+      if (enteredCode !== pendingVerification.code) {
+        registerError.textContent = t('errVerifyWrong');
+        registerError.hidden = false;
+        return;
+      }
+      isVerified = true;
     }
-    if (Date.now() > pendingVerification.expiresAt) {
-      registerError.textContent = 'Verification code expired. Click "Send Code" to request a new one.';
-      registerError.hidden = false;
-      return;
-    }
-    if (enteredCode !== pendingVerification.code) {
-      registerError.textContent = 'Incorrect 6-digit verification code.';
+
+    if (pw.length < 6) {
+      registerError.textContent = t('errPasswordShort');
       registerError.hidden = false;
       return;
     }
     if (pw !== confirm) {
-      registerError.textContent = 'Passwords do not match.';
+      registerError.textContent = t('errPasswordMismatch');
       registerError.hidden = false;
       return;
     }
     if (users.some((u) => u.username.toLowerCase() === username || u.email.toLowerCase() === email)) {
-      registerError.textContent = 'A user with that username or email already exists.';
+      registerError.textContent = t('errUserExists');
       registerError.hidden = false;
       return;
     }
@@ -704,10 +999,10 @@
       email,
       role,
       bio,
-      avatarColor: regSelectedColor,
+      avatarColor: safeHexColor(regSelectedColor, '#287a94'),
       avatarBlob: null,
       passwordHash,
-      verified: true,
+      verified: isVerified,
       favorites: [],
       downloadHistory: [],
       settings: {
@@ -718,6 +1013,10 @@
         playIntro: true,
         musicAutoplay: true,
         musicVolume: 0.48,
+        language: getLanguage(),
+        ollamaEnabled: false,
+        ollamaUrl: 'http://localhost:11434',
+        ollamaModel: '',
       },
       createdAt: new Date().toISOString().slice(0, 10),
     };
@@ -733,12 +1032,15 @@
   // Header User Dropdown
   btnUserMenu.addEventListener('click', (e) => {
     e.stopPropagation();
+    notifDropdown.hidden = true;
     const nextOpen = userDropdown.hidden;
     userDropdown.hidden = !nextOpen;
     btnUserMenu.setAttribute('aria-expanded', String(nextOpen));
   });
+
   window.addEventListener('click', () => {
     userDropdown.hidden = true;
+    notifDropdown.hidden = true;
     btnUserMenu.setAttribute('aria-expanded', 'false');
   });
 
@@ -752,8 +1054,7 @@
       switchView('account');
       switchAccountTab('past-projects');
     } else if (action === 'settings') {
-      switchView('account');
-      switchAccountTab('settings');
+      openSettingsModal('profile');
     } else if (action === 'favorites') {
       switchView('favorites');
     } else if (action === 'downloads') {
@@ -762,39 +1063,35 @@
       showAuthOverlay('register');
     } else if (action === 'logout') {
       safeStorageRemove(SESSION_KEY);
+      currentUser = null;
+      isAdminSession = false;
       showAuthOverlay('login');
     }
   });
 
   function renderHeaderUser() {
     if (!currentUser) return;
-    headerAvatar.style.background = currentUser.avatarColor || '#287a94';
+    headerAvatar.style.background = safeHexColor(currentUser.avatarColor, '#287a94');
     headerAvatar.innerHTML = getUserAvatarHtml(currentUser);
     headerUsername.textContent = `@${currentUser.username}`;
     ddDisplayName.textContent = currentUser.displayName;
     ddEmail.textContent = currentUser.email;
 
-    ddUserList.innerHTML = users
-      .map(
-        (u) => `
-        <button type="button" class="dd-item ${u.id === currentUser.id ? 'active-dd' : ''}" data-switch-uid="${escapeHtml(u.id)}">
-          <span>${escapeHtml(u.displayName)} (@${escapeHtml(u.username)})</span>
-          <span>${u.id === currentUser.id ? '●' : ''}</span>
-        </button>
-      `
-      )
-      .join('');
-
-    ddUserList.querySelectorAll('[data-switch-uid]').forEach((el) => {
-      el.addEventListener('click', (e) => {
-        e.stopPropagation();
-        const u = users.find((x) => x.id === el.dataset.switchUid);
-        if (u) {
-          userDropdown.hidden = true;
-          setActiveUser(u, null, false);
-        }
-      });
-    });
+    if (IS_PRODUCTION) {
+      // Production: only switch via Sign Out / Login with password unless admin or own active session
+      ddUserList.innerHTML = `<div class="dd-item" style="opacity:0.75;cursor:default;"><span>${escapeHtml(currentUser.displayName)}</span><span>●</span></div>`;
+    } else {
+      ddUserList.innerHTML = users
+        .map(
+          (u) => `
+          <button type="button" class="dd-item" data-switch-uid="${escapeHtml(u.id)}">
+            <span>${escapeHtml(u.displayName)} (@${escapeHtml(u.username)})</span>
+            <span>${u.id === currentUser.id ? '●' : ''}</span>
+          </button>
+        `
+        )
+        .join('');
+    }
   }
 
   // ==================== VIEW SWITCHING ====================
@@ -805,6 +1102,7 @@
       views[k].hidden = k !== viewName;
     });
     if (viewName === 'store') eyeRenderer.resize();
+    if (viewName === 'feed') renderFeed();
     if (viewName === 'downloads') renderDownloads();
     if (viewName === 'favorites') renderFavorites();
     if (viewName === 'account') renderAccountPage();
@@ -843,10 +1141,10 @@
         return `
           <article class="project-card" data-id="${escapeHtml(proj.id)}">
             <div class="card-media">
-              <button type="button" class="card-fav-btn ${fav ? 'favorited' : ''}" data-fav-id="${escapeHtml(proj.id)}" title="${fav ? 'Remove from Favorites' : 'Save to Favorites'}">
+              <button type="button" class="card-fav-btn ${fav ? 'favorited' : ''}" data-fav-id="${escapeHtml(proj.id)}" title="${fav ? t('savedBtn') : t('saveBtn')}">
                 ${fav ? '♥' : '♡'}
               </button>
-              <img src="${cover}" alt="${escapeHtml(proj.title)}" loading="lazy" />
+              <img src="${escapeHtml(cover)}" alt="${escapeHtml(proj.title)}" loading="lazy" />
               <div class="card-badges">
                 ${hasVideo ? '<span class="mini-badge video">VIDEO</span>' : ''}
                 ${fileCount > 0 ? `<span class="mini-badge files">${fileCount} FILE${fileCount > 1 ? 'S' : ''}</span>` : ''}
@@ -886,7 +1184,7 @@
     const featList = projects.filter((p) => p.featured);
     const pool = featList.length ? featList : projects;
     if (!pool.length) {
-      featuredCard.innerHTML = '<div class="empty-state">No featured projects yet. Click "+ Upload Project" to publish one.</div>';
+      featuredCard.innerHTML = `<div class="empty-state">${escapeHtml(t('feedEmpty'))}</div>`;
       featuredDots.innerHTML = '';
       return;
     }
@@ -899,9 +1197,9 @@
     const fav = isFavorite(proj.id);
 
     const mediaItems = [];
-    if (video) mediaItems.push({ type: 'video', url: video, label: 'VIDEO PREVIEW' });
-    mediaItems.push({ type: 'image', url: cover, label: 'COVER ART' });
-    gallery.forEach((g) => mediaItems.push({ type: 'image', url: g, label: 'SCREENSHOT' }));
+    if (video) mediaItems.push({ type: 'video', url: video, label: 'VIDEO' });
+    mediaItems.push({ type: 'image', url: cover, label: 'COVER' });
+    gallery.forEach((g) => mediaItems.push({ type: 'image', url: g, label: 'GALLERY' }));
 
     const tiles = mediaItems.slice(0, 4);
     const firstMedia = tiles[0];
@@ -912,10 +1210,10 @@
       <div class="featured-stage" id="featured-stage">
         ${
           firstMedia.type === 'video'
-            ? `<video src="${firstMedia.url}" controls muted autoplay loop playsinline></video>`
-            : `<img src="${firstMedia.url}" alt="${escapeHtml(proj.title)}" />`
+            ? `<video src="${escapeHtml(firstMedia.url)}" controls muted autoplay loop playsinline></video>`
+            : `<img src="${escapeHtml(firstMedia.url)}" alt="${escapeHtml(proj.title)}" />`
         }
-        <span class="stage-badge">${firstMedia.label}</span>
+        <span class="stage-badge">${escapeHtml(firstMedia.label)}</span>
       </div>
       <div class="featured-info">
         <div class="featured-title-row">
@@ -930,8 +1228,8 @@
               <div class="thumb-tile ${idx === 0 ? 'active' : ''}" data-idx="${idx}">
                 ${
                   item.type === 'video'
-                    ? `<video src="${item.url}" muted preload="metadata"></video><span class="thumb-play-dot">▶</span>`
-                    : `<img src="${item.url}" alt="Thumbnail ${idx + 1}" />`
+                    ? `<video src="${escapeHtml(item.url)}" muted preload="metadata"></video><span class="thumb-play-dot">▶</span>`
+                    : `<img src="${escapeHtml(item.url)}" alt="Thumbnail ${idx + 1}" />`
                 }
               </div>
             `
@@ -943,10 +1241,10 @@
         <div class="tag-row">${renderTagsHtml(proj.tags)}</div>
 
         <div class="featured-footer">
-          <span class="meta-pill">${filesCount} file${filesCount === 1 ? '' : 's'}${totalSize ? ` · ${formatBytes(totalSize)}` : ''}</span>
+          <span class="meta-pill">${filesCount} ${escapeHtml(filesCount === 1 ? t('fileWord') : t('filesWord'))}${totalSize ? ` · ${formatBytes(totalSize)}` : ''}</span>
           <div class="featured-cta-group">
-            <button type="button" class="btn-fav-inline ${fav ? 'favorited' : ''}" id="btn-featured-fav">${fav ? '♥ Saved' : '♡ Save'}</button>
-            <button type="button" class="btn-steam-green" id="btn-featured-open">View Project</button>
+            <button type="button" class="btn-fav-inline ${fav ? 'favorited' : ''}" id="btn-featured-fav">${fav ? `♥ ${escapeHtml(t('savedBtn'))}` : `♡ ${escapeHtml(t('saveBtn'))}`}</button>
+            <button type="button" class="btn-primary" id="btn-featured-open">${escapeHtml(t('viewProject'))}</button>
           </div>
         </div>
       </div>
@@ -957,12 +1255,12 @@
     thumbEls.forEach((tile) => {
       tile.addEventListener('click', () => {
         const item = tiles[Number(tile.dataset.idx)];
-        thumbEls.forEach((t) => t.classList.remove('active'));
+        thumbEls.forEach((tEl) => tEl.classList.remove('active'));
         tile.classList.add('active');
         stageEl.innerHTML =
           item.type === 'video'
-            ? `<video src="${item.url}" controls muted autoplay loop playsinline></video><span class="stage-badge">${item.label}</span>`
-            : `<img src="${item.url}" alt="${escapeHtml(proj.title)}" /><span class="stage-badge">${item.label}</span>`;
+            ? `<video src="${escapeHtml(item.url)}" controls muted autoplay loop playsinline></video><span class="stage-badge">${escapeHtml(item.label)}</span>`
+            : `<img src="${escapeHtml(item.url)}" alt="${escapeHtml(proj.title)}" /><span class="stage-badge">${escapeHtml(item.label)}</span>`;
       });
     });
 
@@ -1012,6 +1310,213 @@
     bindCardEvents(projectGrid);
   }
 
+  // ==================== TIKTOK-STYLE VERTICAL FEED ====================
+  function renderFeed() {
+    const feedItems = getFilteredProjects();
+    if (!feedItems.length) {
+      feedContainer.innerHTML = `<div class="empty-state" style="margin:24px;">${escapeHtml(t('feedEmpty'))}</div>`;
+      return;
+    }
+
+    feedContainer.innerHTML = feedItems
+      .map((proj) => {
+        const video = getVideoUrl(proj);
+        const cover = getCoverUrl(proj);
+        const creator = users.find((u) => u.id === proj.ownerId) || {
+          id: proj.ownerId,
+          displayName: proj.ownerName || 'Creator',
+          username: 'creator',
+          avatarColor: '#287a94',
+        };
+        const liked = isLiked(proj.id);
+        const likeCnt = getLikeCount(proj.id);
+        const commentCnt = getProjectComments(proj.id).length;
+        const fav = isFavorite(proj.id);
+        const following = isFollowing(creator.id);
+        const isSelf = currentUser && creator.id === currentUser.id;
+
+        return `
+          <article class="feed-card" data-feed-id="${escapeHtml(proj.id)}">
+            <div class="feed-media-wrap">
+              ${
+                video
+                  ? `<video src="${escapeHtml(video)}" loop muted playsinline autoplay class="feed-video"></video>`
+                  : `<img src="${escapeHtml(cover)}" alt="${escapeHtml(proj.title)}" class="feed-kenburns" />`
+              }
+              <div class="feed-gradient-mask"></div>
+            </div>
+
+            <div class="feed-info-overlay">
+              <div class="feed-creator-line">
+                <strong>${escapeHtml(creator.displayName)}</strong>
+                <span>@${escapeHtml(creator.username)} · ${getFollowerCount(creator.id)} ${escapeHtml(t('accFollowers'))}</span>
+              </div>
+              <h3>${escapeHtml(proj.title)} <span class="version-badge">${escapeHtml(proj.version || 'v1.0')}</span></h3>
+              <p>${escapeHtml(proj.caption)}</p>
+              <div class="tag-row">${renderTagsHtml((proj.tags || []).slice(0, 4))}</div>
+            </div>
+
+            <div class="feed-action-rail">
+              <div class="feed-avatar-follow">
+                <div class="feed-avatar-lg" style="background:${safeHexColor(creator.avatarColor, '#287a94')}">${getUserAvatarHtml(creator)}</div>
+                ${
+                  isSelf
+                    ? ''
+                    : `<button type="button" class="feed-follow-pill ${following ? 'following' : ''}" data-feed-follow="${escapeHtml(creator.id)}">${following ? t('feedFollowing') : t('feedFollow')}</button>`
+                }
+              </div>
+
+              <button type="button" class="feed-rail-btn ${liked ? 'active' : ''}" data-feed-like="${escapeHtml(proj.id)}">
+                <div class="feed-rail-circle">♥</div>
+                <span>${likeCnt}</span>
+              </button>
+
+              <button type="button" class="feed-rail-btn" data-feed-comment="${escapeHtml(proj.id)}">
+                <div class="feed-rail-circle">💬</div>
+                <span>${commentCnt}</span>
+              </button>
+
+              <button type="button" class="feed-rail-btn ${fav ? 'saved' : ''}" data-feed-fav="${escapeHtml(proj.id)}">
+                <div class="feed-rail-circle">${fav ? '★' : '☆'}</div>
+                <span>${fav ? t('savedBtn') : t('saveBtn')}</span>
+              </button>
+
+              <button type="button" class="feed-rail-btn" data-feed-share="${escapeHtml(proj.id)}">
+                <div class="feed-rail-circle">↗</div>
+                <span>${escapeHtml(t('feedShare'))}</span>
+              </button>
+
+              <button type="button" class="feed-rail-btn" data-feed-open="${escapeHtml(proj.id)}">
+                <div class="feed-rail-circle">👁</div>
+                <span>${escapeHtml(t('feedOpenDetail'))}</span>
+              </button>
+            </div>
+          </article>
+        `;
+      })
+      .join('');
+
+    // Tap video to toggle play/pause
+    feedContainer.querySelectorAll('.feed-video').forEach((v) => {
+      v.addEventListener('click', () => {
+        if (v.paused) v.play().catch(() => {});
+        else v.pause();
+      });
+    });
+
+    feedContainer.querySelectorAll('[data-feed-follow]').forEach((b) => {
+      b.addEventListener('click', () => toggleFollow(b.dataset.feedFollow));
+    });
+    feedContainer.querySelectorAll('[data-feed-like]').forEach((b) => {
+      b.addEventListener('click', () => toggleLike(b.dataset.feedLike));
+    });
+    feedContainer.querySelectorAll('[data-feed-fav]').forEach((b) => {
+      b.addEventListener('click', () => toggleFavorite(b.dataset.feedFav));
+    });
+    feedContainer.querySelectorAll('[data-feed-comment]').forEach((b) => {
+      b.addEventListener('click', () => openCommentsDrawer(b.dataset.feedComment));
+    });
+    feedContainer.querySelectorAll('[data-feed-open]').forEach((b) => {
+      b.addEventListener('click', () => openDetailModal(b.dataset.feedOpen));
+    });
+    feedContainer.querySelectorAll('[data-feed-share]').forEach((b) => {
+      b.addEventListener('click', async () => {
+        const shareUrl = `${location.origin}${location.pathname}#project-${b.dataset.feedShare}`;
+        try {
+          if (navigator.clipboard && navigator.clipboard.writeText) {
+            await navigator.clipboard.writeText(shareUrl);
+          }
+        } catch (_) {}
+        showToast(t('feedShareCopied'));
+      });
+    });
+  }
+
+  function openCommentsDrawer(projectId) {
+    activeCommentProjectId = projectId;
+    const proj = projects.find((p) => p.id === projectId);
+    commentsDrawerTitle.textContent = proj ? `${t('feedCommentsTitle')} · ${proj.title}` : t('feedCommentsTitle');
+    renderCommentsList();
+    commentsDrawer.hidden = false;
+  }
+
+  function renderCommentsList() {
+    if (!activeCommentProjectId) return;
+    const list = getProjectComments(activeCommentProjectId);
+    commentsList.innerHTML = list.length
+      ? list
+          .map(
+            (c) => `
+          <div class="comment-item">
+            <div class="comment-item-head">
+              <strong>${escapeHtml(c.userName)}</strong>
+              <span style="display:flex;align-items:center;gap:8px;">
+                <small class="meta-pill">${escapeHtml(new Date(c.createdAt).toLocaleTimeString())}</small>
+                ${
+                  canDeleteComment(c)
+                    ? `<button type="button" class="btn-link" style="color:#f87171;" data-del-comment="${escapeHtml(c.id)}">×</button>`
+                    : ''
+                }
+              </span>
+            </div>
+            <p>${escapeHtml(c.text)}</p>
+          </div>
+        `
+          )
+          .join('')
+      : `<p class="meta-pill" style="text-align:center;padding:24px;">${escapeHtml(t('feedNoComments'))}</p>`;
+
+    commentsList.querySelectorAll('[data-del-comment]').forEach((btn) => {
+      btn.addEventListener('click', async () => {
+        const target = comments.find((c) => c.id === btn.dataset.delComment);
+        if (!canDeleteComment(target)) {
+          showToast(t('errPermissionDenied'));
+          return;
+        }
+        await db.deleteComment(target.id);
+        comments = comments.filter((c) => c.id !== target.id);
+        renderCommentsList();
+        if (currentView === 'feed') renderFeed();
+      });
+    });
+  }
+
+  commentsClose.addEventListener('click', () => {
+    commentsDrawer.hidden = true;
+    activeCommentProjectId = null;
+  });
+
+  commentsForm.addEventListener('submit', async (e) => {
+    e.preventDefault();
+    if (!currentUser || !activeCommentProjectId) return;
+    const text = commentInput.value.trim();
+    if (!text) return;
+
+    const safety = window.AIAssistant.checkSafety(text);
+    if (!safety.safe) {
+      showToast(safety.reason);
+      return;
+    }
+
+    const rec = {
+      id: `cmt-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`,
+      projectId: activeCommentProjectId,
+      userId: currentUser.id,
+      userName: currentUser.displayName,
+      userAvatarColor: safeHexColor(currentUser.avatarColor, '#287a94'),
+      text,
+      createdAt: Date.now(),
+    };
+    await db.saveComment(rec);
+    comments.push(rec);
+    commentInput.value = '';
+    renderCommentsList();
+
+    const proj = projects.find((p) => p.id === activeCommentProjectId);
+    if (proj) await pushNotification(proj.ownerId, 'comment', proj);
+    if (currentView === 'feed') renderFeed();
+  });
+
   // ==================== DOWNLOADS HUB ====================
   function getDownloadEntries() {
     const entries = [];
@@ -1031,10 +1536,10 @@
 
   function renderDownloads() {
     const entries = getDownloadEntries();
-    dlSummary.textContent = `${entries.length} file${entries.length === 1 ? '' : 's'} available`;
+    dlSummary.textContent = `${entries.length} file${entries.length === 1 ? '' : 's'}`;
 
     if (!entries.length) {
-      downloadsTbody.innerHTML = `<tr><td colspan="6" style="text-align:center;color:#8f98a0;padding:28px;">No downloadable files match this filter.</td></tr>`;
+      downloadsTbody.innerHTML = `<tr><td colspan="6" style="text-align:center;color:var(--text-muted);padding:28px;">${escapeHtml(t('noDownloadsMatch'))}</td></tr>`;
     } else {
       downloadsTbody.innerHTML = entries
         .map(
@@ -1045,7 +1550,7 @@
             <td><span class="version-badge">${escapeHtml(e.proj.version || 'v1.0')}</span></td>
             <td>${escapeHtml(e.proj.category)}</td>
             <td>${formatBytes(e.file.size)}</td>
-            <td><button type="button" class="btn-steam-green" style="padding:5px 12px;font-size:12px;" data-dl-row="${rowIdx}">Download</button></td>
+            <td><button type="button" class="btn-primary btn-compact" data-dl-row="${rowIdx}">${escapeHtml(t('downloadBtn'))}</button></td>
           </tr>
         `
         )
@@ -1071,20 +1576,20 @@
             <div class="file-info">
               <span class="file-ext">${escapeHtml(getFileExt(h.fileName))}</span>
               <div>
-                <div class="file-name">${escapeHtml(h.fileName)} <small style="color:#8f98a0;">from ${escapeHtml(h.projectTitle)}</small></div>
-                <div class="file-size">${formatBytes(h.size)} · Downloaded ${escapeHtml(h.at)}</div>
+                <div class="file-name">${escapeHtml(h.fileName)} <small style="color:var(--text-muted);">— ${escapeHtml(h.projectTitle)}</small></div>
+                <div class="file-size">${formatBytes(h.size)} · ${escapeHtml(h.at)}</div>
               </div>
             </div>
           </div>
         `
           )
           .join('')
-      : '<p class="meta-pill">No downloads recorded in this account yet.</p>';
+      : `<p class="meta-pill">${escapeHtml(t('noDownloadsHistory'))}</p>`;
   }
 
   dlFilterTabs.forEach((tab) => {
     tab.addEventListener('click', () => {
-      dlFilterTabs.forEach((t) => t.classList.remove('active'));
+      dlFilterTabs.forEach((tEl) => tEl.classList.remove('active'));
       tab.classList.add('active');
       dlFilter = tab.dataset.dlFilter;
       renderDownloads();
@@ -1092,8 +1597,7 @@
   });
 
   btnDownloadEverything.addEventListener('click', () => {
-    const entries = getDownloadEntries();
-    entries.forEach((e) => downloadFileItem(e.file, e.proj, e.idx));
+    getDownloadEntries().forEach((e) => downloadFileItem(e.file, e.proj, e.idx));
   });
 
   btnClearDlHistory.addEventListener('click', async () => {
@@ -1108,21 +1612,20 @@
     favOwnerName.textContent = currentUser ? currentUser.displayName : 'you';
     const favList = projects.filter((p) => isFavorite(p.id));
     if (!favList.length) {
-      favoritesGrid.innerHTML = '<div class="empty-state">No favorite projects saved yet. Click the ♡ heart icon on any project card to save it here.</div>';
+      favoritesGrid.innerHTML = `<div class="empty-state">${escapeHtml(t('noFavorites'))}</div>`;
       return;
     }
     favoritesGrid.innerHTML = renderProjectCardsHtml(favList);
     bindCardEvents(favoritesGrid);
   }
 
-  // ==================== ACCOUNT & SETTINGS ====================
+  // ==================== ACCOUNT PAGE & STANDALONE SETTINGS WINDOW ====================
   function switchAccountTab(tabKey) {
     currentAccTab = tabKey;
-    accountTabs.forEach((t) => t.classList.toggle('active', t.dataset.accTab === tabKey));
+    accountTabs.forEach((tEl) => tEl.classList.toggle('active', tEl.dataset.accTab === tabKey));
     Object.keys(accPanels).forEach((k) => {
       accPanels[k].hidden = k !== tabKey;
     });
-    if (tabKey === 'settings') populateSettingsForms();
   }
 
   accountTabs.forEach((tab) => {
@@ -1134,27 +1637,30 @@
     const myProjects = projects.filter((p) => p.ownerId === currentUser.id);
     const myFiles = myProjects.reduce((s, p) => s + (p.files ? p.files.length : 0), 0);
     const myFavs = (currentUser.favorites || []).length;
-    const myDls = (currentUser.downloadHistory || []).length;
+    const followerCnt = getFollowerCount(currentUser.id);
+    const followingCnt = getFollowingCount(currentUser.id);
+
     const badge = currentUser.verified
-      ? '<span class="verified-pill" style="font-size:12px;">✓ Verified Email</span>'
-      : '<span class="unverified-pill" style="font-size:12px;">Unverified Email</span>';
+      ? '<span class="verified-pill" style="font-size:12px;">✓ Verified</span>'
+      : '<span class="unverified-pill" style="font-size:12px;">Unverified</span>';
 
     accountHeroCard.innerHTML = `
       <div class="account-identity">
-        <div class="account-avatar-lg" style="background:${escapeHtml(currentUser.avatarColor || '#287a94')}">
+        <div class="account-avatar-lg" style="background:${safeHexColor(currentUser.avatarColor, '#287a94')}">
           ${getUserAvatarHtml(currentUser)}
         </div>
         <div>
           <h2>${escapeHtml(currentUser.displayName)} <span class="version-badge">@${escapeHtml(currentUser.username)}</span> ${badge}</h2>
-          <div class="account-role">${escapeHtml(currentUser.role || 'Creator')} · Joined ${escapeHtml(currentUser.createdAt || '2026')}</div>
+          <div class="account-role">${escapeHtml(currentUser.role || 'Creator')} · ${escapeHtml(currentUser.createdAt || '2026')}</div>
           <p class="account-bio">${escapeHtml(currentUser.bio || '')}</p>
         </div>
       </div>
       <div class="account-stats-row">
-        <div class="stat-pill"><strong>${myProjects.length}</strong><span>Past Projects</span></div>
-        <div class="stat-pill"><strong>${myFavs}</strong><span>Favorites</span></div>
-        <div class="stat-pill"><strong>${myFiles}</strong><span>Uploaded Files</span></div>
-        <div class="stat-pill"><strong>${myDls}</strong><span>Downloads</span></div>
+        <div class="stat-pill"><strong>${followerCnt}</strong><span>${escapeHtml(t('accFollowers'))}</span></div>
+        <div class="stat-pill"><strong>${followingCnt}</strong><span>${escapeHtml(t('accFollowing'))}</span></div>
+        <div class="stat-pill"><strong>${myProjects.length}</strong><span>${escapeHtml(t('accPastCount'))}</span></div>
+        <div class="stat-pill"><strong>${myFavs}</strong><span>${escapeHtml(t('accFavCount'))}</span></div>
+        <div class="stat-pill"><strong>${myFiles}</strong><span>${escapeHtml(t('accFilesCount'))}</span></div>
       </div>
     `;
   }
@@ -1163,7 +1669,7 @@
     if (!currentUser) return;
     const myProjects = projects.filter((p) => p.ownerId === currentUser.id);
     if (!myProjects.length) {
-      accountProjectsGrid.innerHTML = '<div class="empty-state">You have not published any projects under this account yet. Click "+ Publish New Project" to add one!</div>';
+      accountProjectsGrid.innerHTML = '<div class="empty-state">You have not published any projects under this account yet.</div>';
       return;
     }
     accountProjectsGrid.innerHTML = renderProjectCardsHtml(myProjects);
@@ -1175,26 +1681,27 @@
       .map((u) => {
         const isCurrent = currentUser && u.id === currentUser.id;
         const projCount = projects.filter((p) => p.ownerId === u.id).length;
+        const following = isFollowing(u.id);
         return `
           <div class="user-card ${isCurrent ? 'active-user' : ''}">
             <div class="user-card-head">
-              <div class="user-avatar-sm" style="width:42px;height:42px;font-size:17px;background:${escapeHtml(u.avatarColor || '#287a94')}">${getUserAvatarHtml(u)}</div>
+              <div class="user-avatar-sm" style="width:44px;height:44px;font-size:17px;background:${safeHexColor(u.avatarColor, '#287a94')}">${getUserAvatarHtml(u)}</div>
               <div>
                 <strong style="color:var(--text-main);">${escapeHtml(u.displayName)}</strong>
                 <div style="font-size:12px;color:var(--steam-cyan);">@${escapeHtml(u.username)} ${isCurrent ? '· Active' : ''}</div>
               </div>
             </div>
             <p class="card-caption">${escapeHtml(u.role || 'Creator')} — ${escapeHtml(u.bio || '')}</p>
-            <div class="meta-pill">${projCount} published project${projCount === 1 ? '' : 's'} · ${(u.favorites || []).length} favorites</div>
+            <div class="meta-pill">${getFollowerCount(u.id)} ${escapeHtml(t('accFollowers'))} · ${getFollowingCount(u.id)} ${escapeHtml(t('accFollowing'))} · ${projCount} ${escapeHtml(t('accPastCount'))}</div>
             <div class="user-card-actions">
               ${
                 isCurrent
-                  ? '<button type="button" class="btn-secondary" disabled style="opacity:0.65;flex:1;">Current Account</button>'
-                  : `<button type="button" class="btn-steam-green" style="flex:1;" data-use-uid="${escapeHtml(u.id)}">Switch to User</button>`
+                  ? `<button type="button" class="btn-secondary" disabled style="opacity:0.65;flex:1;">Current Account</button>`
+                  : `<button type="button" class="btn-primary" style="flex:1;" data-follow-uid="${escapeHtml(u.id)}">${following ? t('feedFollowing') : t('feedFollow')}</button>`
               }
               ${
-                users.length > 1 && !isCurrent
-                  ? `<button type="button" class="btn-danger" data-del-uid="${escapeHtml(u.id)}">Remove</button>`
+                !IS_PRODUCTION && !isCurrent
+                  ? `<button type="button" class="btn-secondary" data-use-uid="${escapeHtml(u.id)}">Switch</button>`
                   : ''
               }
             </div>
@@ -1203,22 +1710,53 @@
       })
       .join('');
 
-    usersGrid.querySelectorAll('[data-use-uid]').forEach((btn) => {
-      btn.addEventListener('click', () => {
-        const target = users.find((x) => x.id === btn.dataset.useUid);
-        if (target) setActiveUser(target, 'account', false);
-      });
+    usersGrid.querySelectorAll('[data-follow-uid]').forEach((btn) => {
+      btn.addEventListener('click', () => toggleFollow(btn.dataset.followUid));
     });
 
-    usersGrid.querySelectorAll('[data-del-uid]').forEach((btn) => {
-      btn.addEventListener('click', async () => {
-        await db.deleteUser(btn.dataset.delUid);
-        users = users.filter((u) => u.id !== btn.dataset.delUid);
-        renderUsersGrid();
-        renderHeaderUser();
+    if (!IS_PRODUCTION) {
+      usersGrid.querySelectorAll('[data-use-uid]').forEach((btn) => {
+        btn.addEventListener('click', () => {
+          const target = users.find((x) => x.id === btn.dataset.useUid);
+          if (target) setActiveUser(target, 'account', false);
+        });
       });
+    }
+  }
+
+  function renderAccountPage() {
+    renderAccountHero();
+    renderAccountPastProjects();
+    renderUsersGrid();
+  }
+
+  btnAccNewProject.addEventListener('click', () => openPublishModal(null));
+  btnAccAddUser.addEventListener('click', () => showAuthOverlay('register'));
+  btnAccOpenSettings.addEventListener('click', () => openSettingsModal('profile'));
+
+  // Standalone Settings Modal
+  function switchSettingsTab(tabKey) {
+    currentSettingsTab = tabKey;
+    settingsNavBtns.forEach((b) => b.classList.toggle('active', b.dataset.setTab === tabKey));
+    settingsPanels.forEach((p) => {
+      p.hidden = p.dataset.setPanel !== tabKey;
     });
   }
+
+  settingsNavBtns.forEach((btn) => {
+    btn.addEventListener('click', () => switchSettingsTab(btn.dataset.setTab));
+  });
+
+  function openSettingsModal(tabKey = 'profile') {
+    populateSettingsForms();
+    switchSettingsTab(tabKey);
+    settingsModal.hidden = false;
+  }
+
+  settingsClose.addEventListener('click', () => (settingsModal.hidden = true));
+  settingsModal.addEventListener('click', (e) => {
+    if (e.target === settingsModal) settingsModal.hidden = true;
+  });
 
   function renderSecurityVerifyBox() {
     if (!currentUser) return;
@@ -1230,7 +1768,7 @@
     } else {
       secVerifyBox.innerHTML = `
         <span>Email Ownership: <strong class="unverified-pill">Unverified (${escapeHtml(currentUser.email)})</strong></span>
-        <button type="button" class="btn-steam-green btn-compact" id="sec-resend-verify">Send Code</button>
+        <button type="button" class="btn-primary btn-compact" id="sec-resend-verify">${escapeHtml(t('sendCode'))}</button>
       `;
     }
 
@@ -1239,25 +1777,32 @@
       secVerifyBox.innerHTML = `
         <div style="width:100%;display:flex;flex-direction:column;gap:8px;">
           <div style="font-size:12px;">${escapeHtml(res.text)}</div>
-          <div class="inline-action-input">
-            <input type="text" id="sec-inline-code" maxlength="6" placeholder="Enter 6-digit code" style="background:var(--input-bg);border:1px solid var(--steam-border);color:var(--text-main);padding:6px 9px;border-radius:4px;" />
-            <button type="button" class="btn-steam-green btn-compact" id="sec-confirm-code-btn">Confirm</button>
-          </div>
+          ${
+            res.sent
+              ? `<div class="inline-action-input">
+                   <input type="text" id="sec-inline-code" maxlength="6" placeholder="6-digit code" style="background:var(--input-bg);border:1px solid var(--steam-border);color:var(--text-main);padding:6px 9px;border-radius:6px;" />
+                   <button type="button" class="btn-primary btn-compact" id="sec-confirm-code-btn">Confirm</button>
+                 </div>`
+              : ''
+          }
         </div>
       `;
-      document.getElementById('sec-confirm-code-btn').addEventListener('click', async () => {
-        const entered = document.getElementById('sec-inline-code').value.trim();
-        if (pendingVerification && entered === pendingVerification.code) {
-          currentUser.verified = true;
-          pendingVerification = null;
-          await db.saveUser(currentUser);
-          renderSecurityVerifyBox();
-          renderAccountHero();
-        } else {
-          secSaveMsg.style.color = '#ff99a4';
-          secSaveMsg.textContent = 'Invalid verification code.';
-        }
-      });
+      const confirmBtn = document.getElementById('sec-confirm-code-btn');
+      if (confirmBtn) {
+        confirmBtn.addEventListener('click', async () => {
+          const entered = document.getElementById('sec-inline-code').value.trim();
+          if (pendingVerification && Date.now() <= pendingVerification.expiresAt && entered === pendingVerification.code) {
+            currentUser.verified = true;
+            pendingVerification = null;
+            await db.saveUser(currentUser);
+            renderSecurityVerifyBox();
+            renderAccountHero();
+          } else {
+            secSaveMsg.style.color = '#f87171';
+            secSaveMsg.textContent = t('errVerifyWrong');
+          }
+        });
+      }
     });
   }
 
@@ -1268,7 +1813,7 @@
     setEmail.value = currentUser.email || '';
     setRole.value = currentUser.role || '';
     setBio.value = currentUser.bio || '';
-    setSelectedColor = currentUser.avatarColor || '#287a94';
+    setSelectedColor = safeHexColor(currentUser.avatarColor, '#287a94');
     setSwatches.forEach((s) => s.classList.toggle('active', s.dataset.color === setSelectedColor));
     setAvatarStatus.textContent = currentUser.avatarBlob ? 'Custom avatar active' : 'Optional custom photo';
 
@@ -1289,10 +1834,29 @@
     setEyeTheme.value = s.eyeTheme || 'ocean-gold';
     setGazeEnabled.checked = s.gazeEnabled !== false;
     setPlayIntro.checked = s.playIntro !== false;
+
     setMusicAutoplay.checked = s.musicAutoplay !== false;
+    setMusicMuted.checked = music.muted;
     const vol = typeof s.musicVolume === 'number' ? s.musicVolume : 0.48;
     setMusicVolume.value = String(vol);
     setVolLabel.textContent = `${Math.round(vol * 100)}%`;
+    setAudioStatus.textContent = music.trackName;
+
+    setLanguageSelect.value = s.language || getLanguage();
+
+    setOllamaEnabled.checked = Boolean(s.ollamaEnabled);
+    setOllamaUrl.value = s.ollamaUrl || 'http://localhost:11434';
+    if (s.ollamaModel) {
+      const exists = Array.from(setOllamaModel.options).some((o) => o.value === s.ollamaModel);
+      if (!exists) {
+        const opt = document.createElement('option');
+        opt.value = s.ollamaModel;
+        opt.textContent = s.ollamaModel;
+        setOllamaModel.appendChild(opt);
+      }
+      setOllamaModel.value = s.ollamaModel;
+    }
+
     renderSecurityVerifyBox();
   }
 
@@ -1300,18 +1864,40 @@
     sw.addEventListener('click', () => {
       setSwatches.forEach((s) => s.classList.remove('active'));
       sw.classList.add('active');
-      setSelectedColor = sw.dataset.color;
+      setSelectedColor = safeHexColor(sw.dataset.color, '#287a94');
     });
   });
 
   setAvatarFile.addEventListener('change', () => {
-    setAvatarStatus.textContent = setAvatarFile.files[0] ? `Selected: ${setAvatarFile.files[0].name}` : 'Optional custom photo';
+    const f = setAvatarFile.files && setAvatarFile.files[0];
+    if (!f) return;
+    if (!f.type.startsWith('image/') || f.size > MAX_IMAGE_BYTES) {
+      setAvatarStatus.textContent = t('errInvalidFileType');
+      setAvatarFile.value = '';
+      return;
+    }
+    setAvatarStatus.textContent = `Selected: ${f.name}`;
   });
 
   setMusicVolume.addEventListener('input', () => {
     const vol = parseFloat(setMusicVolume.value);
     setVolLabel.textContent = `${Math.round(vol * 100)}%`;
     music.setVolume(vol);
+  });
+
+  setMusicMuted.addEventListener('change', () => {
+    music.setMuted(setMusicMuted.checked);
+  });
+
+  setAudioUpload.addEventListener('change', (e) => {
+    const f = e.target.files && e.target.files[0];
+    if (!f) return;
+    if (!f.type.startsWith('audio/') || f.size > MAX_FILE_BYTES) {
+      setAudioStatus.textContent = t('errInvalidFileType');
+      return;
+    }
+    music.loadCustomTrack(f);
+    setAudioStatus.textContent = f.name;
   });
 
   setSiteTheme.addEventListener('change', () => {
@@ -1330,45 +1916,56 @@
     e.preventDefault();
     if (!currentUser) return;
     const nextEmail = setEmail.value.trim().toLowerCase();
-    if (nextEmail !== currentUser.email) {
-      currentUser.verified = false;
-    }
+    if (nextEmail !== currentUser.email) currentUser.verified = false;
     currentUser.displayName = setDisplayName.value.trim();
     currentUser.username = setUsername.value.trim().toLowerCase();
     currentUser.email = nextEmail;
     currentUser.role = setRole.value.trim();
     currentUser.bio = setBio.value.trim();
-    currentUser.avatarColor = setSelectedColor;
+    currentUser.avatarColor = safeHexColor(setSelectedColor, '#287a94');
     if (setAvatarFile.files[0]) {
       currentUser.avatarBlob = setAvatarFile.files[0];
       objectUrlCache.delete(`user:${currentUser.id}:avatar`);
     }
     await db.saveUser(currentUser);
-    profileSaveMsg.textContent = 'Profile saved!';
+    profileSaveMsg.textContent = t('toastSaved');
     setTimeout(() => (profileSaveMsg.textContent = ''), 2500);
     refreshAll();
   });
 
-  settingsPrefsForm.addEventListener('submit', async (e) => {
+  settingsAppearanceForm.addEventListener('submit', async (e) => {
     e.preventDefault();
     if (!currentUser) return;
-    const keepCustom = setSiteTheme.value === 'custom-ai' && currentUser.settings && currentUser.settings.customTheme;
-    currentUser.settings = {
-      siteTheme: keepCustom ? 'custom-ai' : setSiteTheme.value,
-      customTheme: keepCustom ? currentUser.settings.customTheme : null,
-      eyeTheme: setEyeTheme.value,
-      gazeEnabled: setGazeEnabled.checked,
-      playIntro: setPlayIntro.checked,
-      musicAutoplay: setMusicAutoplay.checked,
-      musicVolume: parseFloat(setMusicVolume.value),
-    };
+    currentUser.settings = currentUser.settings || {};
+    const keepCustom = setSiteTheme.value === 'custom-ai' && currentUser.settings.customTheme;
+    currentUser.settings.siteTheme = keepCustom ? 'custom-ai' : setSiteTheme.value;
+    currentUser.settings.customTheme = keepCustom ? currentUser.settings.customTheme : null;
+    currentUser.settings.eyeTheme = setEyeTheme.value;
+    currentUser.settings.gazeEnabled = setGazeEnabled.checked;
+    currentUser.settings.playIntro = setPlayIntro.checked;
     await db.saveUser(currentUser);
     applyUserPreferences(currentUser);
-    prefsSaveMsg.textContent = 'Preferences applied!';
-    setTimeout(() => (prefsSaveMsg.textContent = ''), 2500);
+    appearanceSaveMsg.textContent = t('toastSaved');
+    setTimeout(() => (appearanceSaveMsg.textContent = ''), 2500);
   });
 
-  btnSettingsAi.addEventListener('click', () => (aiModal.hidden = false));
+  settingsAudioForm.addEventListener('submit', async (e) => {
+    e.preventDefault();
+    if (!currentUser) return;
+    currentUser.settings = currentUser.settings || {};
+    currentUser.settings.musicAutoplay = setMusicAutoplay.checked;
+    currentUser.settings.musicVolume = parseFloat(setMusicVolume.value);
+    await db.saveUser(currentUser);
+    music.setMuted(setMusicMuted.checked);
+    audioSaveMsg.textContent = t('toastSaved');
+    setTimeout(() => (audioSaveMsg.textContent = ''), 2500);
+  });
+
+  btnSettingsAi.addEventListener('click', () => {
+    settingsModal.hidden = true;
+    openAiModal();
+  });
+
   btnReplayIntro.addEventListener('click', () => {
     const theme = currentUser && currentUser.settings ? currentUser.settings.eyeTheme : 'ocean-gold';
     introSequence.play(theme, () => {});
@@ -1377,22 +1974,27 @@
   settingsSecurityForm.addEventListener('submit', async (e) => {
     e.preventDefault();
     if (!currentUser) return;
-    const curHash = await window.hashPassword(secCurrentPw.value);
-    if (curHash !== currentUser.passwordHash) {
-      secSaveMsg.style.color = '#ff99a4';
-      secSaveMsg.textContent = 'Current password incorrect.';
+    const valid = await window.verifyPassword(secCurrentPw.value, currentUser.passwordHash);
+    if (!valid) {
+      secSaveMsg.style.color = '#f87171';
+      secSaveMsg.textContent = t('errInvalidLogin');
+      return;
+    }
+    if (secNewPw.value.length < 6) {
+      secSaveMsg.style.color = '#f87171';
+      secSaveMsg.textContent = t('errPasswordShort');
       return;
     }
     if (secNewPw.value !== secConfirmPw.value) {
-      secSaveMsg.style.color = '#ff99a4';
-      secSaveMsg.textContent = 'New passwords do not match.';
+      secSaveMsg.style.color = '#f87171';
+      secSaveMsg.textContent = t('errPasswordMismatch');
       return;
     }
     currentUser.passwordHash = await window.hashPassword(secNewPw.value);
     await db.saveUser(currentUser);
     settingsSecurityForm.reset();
-    secSaveMsg.style.color = '#56d364';
-    secSaveMsg.textContent = 'Password updated!';
+    secSaveMsg.style.color = '#34d399';
+    secSaveMsg.textContent = t('toastSaved');
     setTimeout(() => (secSaveMsg.textContent = ''), 2500);
   });
 
@@ -1439,7 +2041,7 @@
   btnDeleteAccount.addEventListener('click', async () => {
     if (!currentUser) return;
     if (users.length <= 1) {
-      secSaveMsg.style.color = '#ff99a4';
+      secSaveMsg.style.color = '#f87171';
       secSaveMsg.textContent = 'Cannot delete the only remaining user account.';
       return;
     }
@@ -1447,77 +2049,221 @@
     await db.deleteUser(delId);
     users = users.filter((u) => u.id !== delId);
     safeStorageRemove(SESSION_KEY);
-    currentUser = users[0];
+    currentUser = null;
+    settingsModal.hidden = true;
     showAuthOverlay('login');
   });
 
-  function renderAccountPage() {
-    renderAccountHero();
-    renderAccountPastProjects();
-    renderUsersGrid();
-    if (currentAccTab === 'settings') populateSettingsForms();
+  // Ollama Settings Handlers
+  btnFetchOllama.addEventListener('click', async () => {
+    const url = setOllamaUrl.value.trim() || 'http://localhost:11434';
+    ollamaStatusMsg.textContent = 'Connecting to Ollama...';
+    try {
+      const models = await window.AIAssistant.fetchOllamaModels(url);
+      setOllamaModel.innerHTML = '<option value="">Built-in Assistant</option>';
+      models.forEach((name) => {
+        const opt = document.createElement('option');
+        opt.value = name;
+        opt.textContent = name;
+        setOllamaModel.appendChild(opt);
+      });
+      if (models.length) setOllamaModel.value = models[0];
+      ollamaStatusMsg.textContent = models.length
+        ? `Connected! Found ${models.length} model(s): ${models.join(', ')}`
+        : 'Connected to Ollama, but no models are installed yet (run: ollama pull llama3.2).';
+    } catch (err) {
+      ollamaStatusMsg.textContent = err.message;
+    }
+  });
+
+  settingsAiForm.addEventListener('submit', async (e) => {
+    e.preventDefault();
+    if (!currentUser) return;
+    const url = setOllamaUrl.value.trim() || 'http://localhost:11434';
+    if (!window.AIAssistant.isSafeHttpUrl(url)) {
+      ollamaStatusMsg.textContent = 'Invalid Ollama URL. Must start with http:// or https://';
+      return;
+    }
+    currentUser.settings = currentUser.settings || {};
+    currentUser.settings.ollamaEnabled = setOllamaEnabled.checked;
+    currentUser.settings.ollamaUrl = url;
+    currentUser.settings.ollamaModel = setOllamaModel.value;
+    await db.saveUser(currentUser);
+    updateAiEngineBadge();
+    aiSettingsMsg.textContent = t('toastSaved');
+    setTimeout(() => (aiSettingsMsg.textContent = ''), 2500);
+  });
+
+  // ==================== AI CHAT & APPEARANCE MODAL ====================
+  function updateAiEngineBadge() {
+    const s = currentUser && currentUser.settings ? currentUser.settings : {};
+    if (s.ollamaEnabled && s.ollamaModel) {
+      aiEngineBadge.textContent = `Ollama · ${s.ollamaModel}`;
+    } else {
+      aiEngineBadge.textContent = 'Built-in Assistant';
+    }
   }
 
-  btnAccNewProject.addEventListener('click', () => openPublishModal(null));
-  btnAccAddUser.addEventListener('click', () => showAuthOverlay('register'));
+  function renderChatMessages() {
+    if (!chatMessages.length) {
+      const greeting =
+        getLanguage() === 'ar'
+          ? 'مرحباً! يمكنني مساعدتك في تغيير سمة الموقع فوراً (أو استخراج الألوان من فيديو/صورة)، كما يمكنك تفعيل Ollama المحلي من الإعدادات.'
+          : 'Hello! Ask me to change your site theme (e.g. "emerald forest", "nordic daylight"), upload a reference video/image, or enable local Ollama in Settings.';
+      aiChatMessages.innerHTML = `<div class="chat-bubble assistant">${escapeHtml(greeting)}</div>`;
+      return;
+    }
 
-  // ==================== AI APPEARANCE DESIGNER ====================
-  function showAiResult(message, swatches = [], isError = false) {
-    aiResultBox.hidden = false;
-    aiResultMsg.style.color = isError ? '#ff99a4' : 'var(--text-main)';
-    aiResultMsg.textContent = message;
-    aiExtractedSwatches.innerHTML = swatches
-      .map((hex) => `<span class="ai-swatch-chip" title="${escapeHtml(hex)}" style="background:${escapeHtml(hex)}"></span>`)
+    aiChatMessages.innerHTML = chatMessages
+      .map((m) => {
+        const cls = `chat-bubble ${m.role === 'user' ? 'user' : 'assistant'}${m.isError ? ' error' : ''}`;
+        const swatchesHtml = Array.isArray(m.swatches) && m.swatches.length
+          ? `<div class="ai-swatches">${m.swatches
+              .map((hex) => `<span class="ai-swatch-chip" style="background:${safeHexColor(hex, '#2563eb')}"></span>`)
+              .join('')}</div>`
+          : '';
+        return `<div class="${cls}"><div>${escapeHtml(m.text)}</div>${swatchesHtml}</div>`;
+      })
       .join('');
+    aiChatMessages.scrollTop = aiChatMessages.scrollHeight;
   }
 
-  async function applyAiStyleObject(styleObj, msg) {
+  async function saveChatState() {
+    if (!currentUser) return;
+    await db.saveChatHistory(currentUser.id, chatMessages.slice(-40));
+  }
+
+  async function applyAiStyleObject(styleObj) {
     applySiteTheme('custom-ai', styleObj.tokens);
     eyeRenderer.setTheme(styleObj.eyeTheme);
     if (currentUser) {
       currentUser.settings = currentUser.settings || {};
+      currentUser.settings.siteTheme = 'custom-ai';
       currentUser.settings.customTheme = styleObj.tokens;
       currentUser.settings.eyeTheme = styleObj.eyeTheme;
       await db.saveUser(currentUser);
-      if (currentView === 'account') populateSettingsForms();
+      if (!settingsModal.hidden) populateSettingsForms();
     }
-    showAiResult(msg, styleObj.swatches, false);
   }
 
-  btnOpenAi.addEventListener('click', () => {
-    aiResultBox.hidden = true;
-    aiModal.hidden = false;
-  });
-  aiClose.addEventListener('click', () => (aiModal.hidden = true));
-  aiDone.addEventListener('click', () => (aiModal.hidden = true));
-
-  aiPromptForm.addEventListener('submit', async (e) => {
-    e.preventDefault();
-    const prompt = aiPromptInput.value.trim();
+  async function handleChatSubmit(promptText) {
+    const prompt = String(promptText || '').trim();
     if (!prompt) return;
-    const res = window.AIAssistant.buildThemeFromPrompt(prompt);
-    if (!res.ok) {
-      showAiResult(res.message, [], true);
+
+    chatMessages.push({ role: 'user', text: prompt, ts: Date.now() });
+    renderChatMessages();
+
+    // Strict safety check before local or Ollama execution
+    const safety = window.AIAssistant.checkSafety(prompt);
+    if (!safety.safe) {
+      chatMessages.push({ role: 'assistant', text: safety.reason, isError: true, ts: Date.now() });
+      renderChatMessages();
+      await saveChatState();
       return;
     }
-    await applyAiStyleObject(res.style, res.message);
+
+    // Apply theme command immediately if matched
+    const matchedStyle = window.AIAssistant.matchThemeFromPrompt(prompt);
+    if (matchedStyle) {
+      await applyAiStyleObject(matchedStyle);
+    }
+
+    const s = currentUser && currentUser.settings ? currentUser.settings : {};
+    if (s.ollamaEnabled && s.ollamaModel) {
+      const replyObj = { role: 'assistant', text: '...', swatches: matchedStyle ? matchedStyle.swatches : [], ts: Date.now() };
+      chatMessages.push(replyObj);
+      renderChatMessages();
+
+      try {
+        const finalReply = await window.AIAssistant.chatWithOllama(
+          s.ollamaUrl || 'http://localhost:11434',
+          s.ollamaModel,
+          chatMessages.slice(0, -1),
+          (partial) => {
+            replyObj.text = partial;
+            renderChatMessages();
+          }
+        );
+        replyObj.text = matchedStyle
+          ? `${finalReply}\n\n[Applied Theme: ${matchedStyle.name}]`
+          : finalReply;
+        renderChatMessages();
+        await saveChatState();
+        return;
+      } catch (err) {
+        // Graceful fallback to built-in assistant with clear CORS notice
+        const local = window.AIAssistant.buildLocalChatReply(prompt);
+        replyObj.text = `${err.message}\n\nFallback Assistant: ${local.text}`;
+        renderChatMessages();
+        await saveChatState();
+        return;
+      }
+    }
+
+    // Built-in assistant
+    const local = window.AIAssistant.buildLocalChatReply(prompt);
+    chatMessages.push({
+      role: 'assistant',
+      text: local.text,
+      swatches: local.style ? local.style.swatches : [],
+      ts: Date.now(),
+    });
+    renderChatMessages();
+    await saveChatState();
+  }
+
+  function openAiModal() {
+    updateAiEngineBadge();
+    renderChatMessages();
+    aiModal.hidden = false;
+    setTimeout(() => aiChatInput.focus(), 50);
+  }
+
+  btnOpenAi.addEventListener('click', openAiModal);
+  aiClose.addEventListener('click', () => (aiModal.hidden = true));
+  aiOpenSettings.addEventListener('click', () => {
+    aiModal.hidden = true;
+    openSettingsModal('ai');
+  });
+
+  aiQuickChips.querySelectorAll('.quick-chip').forEach((chip) => {
+    chip.addEventListener('click', () => handleChatSubmit(chip.dataset.prompt));
+  });
+
+  aiChatForm.addEventListener('submit', async (e) => {
+    e.preventDefault();
+    const val = aiChatInput.value.trim();
+    if (!val) return;
+    aiChatInput.value = '';
+    await handleChatSubmit(val);
   });
 
   aiMediaInput.addEventListener('change', async () => {
     const file = aiMediaInput.files && aiMediaInput.files[0];
     if (!file) return;
-    aiMediaStatus.textContent = `Analyzing "${file.name}"...`;
+    chatMessages.push({ role: 'user', text: `Reference media uploaded: ${file.name}`, ts: Date.now() });
+    renderChatMessages();
     try {
       const styleObj = await window.AIAssistant.extractStyleFromMediaFile(file);
-      aiMediaStatus.textContent = `Extracted style from "${file.name}".`;
-      await applyAiStyleObject(
-        styleObj,
-        `Applied realistic color palette from "${file.name}" and matched the Eye iris palette.`
-      );
+      await applyAiStyleObject(styleObj);
+      chatMessages.push({
+        role: 'assistant',
+        text: `Extracted realistic palette from "${file.name}" and applied it safely with matching Eye colors.`,
+        swatches: styleObj.swatches,
+        ts: Date.now(),
+      });
     } catch (err) {
-      aiMediaStatus.textContent = 'Could not read that media file.';
-      showAiResult(err.message || 'Unable to process media file.', [], true);
+      chatMessages.push({ role: 'assistant', text: err.message || 'Unable to process media file.', isError: true, ts: Date.now() });
     }
+    aiMediaInput.value = '';
+    renderChatMessages();
+    await saveChatState();
+  });
+
+  aiClearChat.addEventListener('click', async () => {
+    chatMessages = [];
+    renderChatMessages();
+    await saveChatState();
   });
 
   aiResetTheme.addEventListener('click', async () => {
@@ -1529,9 +2275,15 @@
       currentUser.settings.customTheme = null;
       currentUser.settings.eyeTheme = 'ocean-gold';
       await db.saveUser(currentUser);
-      if (currentView === 'account') populateSettingsForms();
     }
-    showAiResult('Reset to default Steam Slate & Ocean Gold Eye theme.', ['#171d25', '#1b2838', '#16202d', '#66c0f4']);
+    chatMessages.push({
+      role: 'assistant',
+      text: 'Reset to default Oculus Slate & Ocean Gold Eye theme.',
+      swatches: ['#0e141c', '#101824', '#15202e', '#58b9f5'],
+      ts: Date.now(),
+    });
+    renderChatMessages();
+    await saveChatState();
   });
 
   // ==================== FEEDBACK & AI PRE-REVIEW ====================
@@ -1553,7 +2305,7 @@
     fbAiResult.hidden = false;
 
     if (!review.approved) {
-      fbAiResult.style.color = '#ff99a4';
+      fbAiResult.style.color = '#f87171';
       fbAiResult.textContent = review.reason;
       return;
     }
@@ -1574,7 +2326,7 @@
 
     await db.saveFeedback(record);
     feedbackList.unshift(record);
-    fbAiResult.style.color = '#56d364';
+    fbAiResult.style.color = '#34d399';
     fbAiResult.innerHTML = `<strong>AI Review Approved &amp; Forwarded to Developers</strong><span>${escapeHtml(review.summary)}</span>`;
     feedbackForm.reset();
   });
@@ -1588,9 +2340,7 @@
     e.stopPropagation();
     eyeClickCount++;
     clearTimeout(eyeClickTimer);
-    eyeClickTimer = setTimeout(() => {
-      eyeClickCount = 0;
-    }, 2200);
+    eyeClickTimer = setTimeout(() => { eyeClickCount = 0; }, 2200);
     if (eyeClickCount >= 5) {
       eyeClickCount = 0;
       openAdminGate();
@@ -1604,17 +2354,25 @@
     } else if (e.key === 'Escape') {
       closeDetailModal();
       closePublishModal();
+      settingsModal.hidden = true;
       aiModal.hidden = true;
       feedbackModal.hidden = true;
       installModal.hidden = true;
       adminGateModal.hidden = true;
       adminModal.hidden = true;
+      commentsDrawer.hidden = true;
     }
   });
 
-  function openAdminGate() {
+  async function openAdminGate() {
+    adminConfig = await db.getAdminConfig();
     adminGateError.hidden = true;
     adminGateForm.reset();
+    const firstTime = !adminConfig.adminPassHash;
+    adminPassConfirmWrap.hidden = !firstTime;
+    adminPassConfirm.required = firstTime;
+    adminGateDesc.textContent = firstTime ? t('adminGateSetupDesc') : t('adminGateDesc');
+    adminGateSubmit.textContent = firstTime ? t('adminCreatePassBtn') : t('adminAuthenticateBtn');
     adminGateModal.hidden = false;
     setTimeout(() => adminPassInput.focus(), 50);
   }
@@ -1626,12 +2384,34 @@
     e.preventDefault();
     adminGateError.hidden = true;
     const cfg = adminConfig || (await db.getAdminConfig());
-    const enteredHash = await window.hashPassword(adminPassInput.value);
-    if (enteredHash !== cfg.adminPassHash) {
+    const pw = adminPassInput.value;
+
+    if (!cfg.adminPassHash) {
+      if (pw.length < 6) {
+        adminGateError.textContent = t('errPasswordShort');
+        adminGateError.hidden = false;
+        return;
+      }
+      if (pw !== adminPassConfirm.value) {
+        adminGateError.textContent = t('errPasswordMismatch');
+        adminGateError.hidden = false;
+        return;
+      }
+      cfg.adminPassHash = await window.hashPassword(pw);
+      adminConfig = await db.saveAdminConfig(cfg);
+      isAdminSession = true;
+      adminGateModal.hidden = true;
+      await openAdminPortal();
+      return;
+    }
+
+    const ok = await window.verifyPassword(pw, cfg.adminPassHash);
+    if (!ok) {
       adminGateError.textContent = 'Invalid developer passphrase.';
       adminGateError.hidden = false;
       return;
     }
+    isAdminSession = true;
     adminGateModal.hidden = true;
     await openAdminPortal();
   });
@@ -1647,7 +2427,7 @@
 
   adminTabs.forEach((tab) => {
     tab.addEventListener('click', () => {
-      adminTabs.forEach((t) => t.classList.remove('active'));
+      adminTabs.forEach((tEl) => tEl.classList.remove('active'));
       tab.classList.add('active');
       Object.keys(admPanels).forEach((k) => {
         admPanels[k].hidden = k !== tab.dataset.admTab;
@@ -1690,7 +2470,7 @@
 
     if (adminConfig) {
       admSenderEmail.value = adminConfig.senderEmail || 'developer@irisvault.local';
-      admDeliveryMode.value = adminConfig.deliveryMode || 'demo';
+      admDeliveryMode.value = adminConfig.deliveryMode || 'unconfigured';
       admEjsService.value = adminConfig.emailjsServiceId || '';
       admEjsTemplate.value = adminConfig.emailjsTemplateId || '';
       admEjsKey.value = adminConfig.emailjsPublicKey || '';
@@ -1773,7 +2553,7 @@
     cfg.emailjsTemplateId = admEjsTemplate.value.trim();
     cfg.emailjsPublicKey = admEjsKey.value.trim();
     cfg.webhookUrl = admWebhookUrl.value.trim();
-    if (admNewPass.value.trim().length >= 4) {
+    if (admNewPass.value.trim().length >= 6) {
       cfg.adminPassHash = await window.hashPassword(admNewPass.value.trim());
       admNewPass.value = '';
     }
@@ -1782,7 +2562,7 @@
     setTimeout(() => (admConfigMsg.textContent = ''), 2500);
   });
 
-  // ==================== PROJECT DETAIL MODAL ====================
+  // ==================== PROJECT DETAIL MODAL (STRICT OWNERSHIP CHECKS) ====================
   function openDetailModal(projectId) {
     const proj = projects.find((p) => p.id === projectId);
     if (!proj) return;
@@ -1791,6 +2571,7 @@
     const video = getVideoUrl(proj);
     const gallery = getGalleryUrls(proj);
     const fav = isFavorite(proj.id);
+    const editable = canEditProject(proj);
 
     const mediaItems = [];
     if (video) mediaItems.push({ type: 'video', url: video });
@@ -1802,7 +2583,7 @@
     const totalBytes = files.reduce((sum, f) => sum + (f.size || 0), 0);
 
     detailContent.innerHTML = `
-      <div class="detail-breadcrumb">All Projects &rsaquo; ${escapeHtml(proj.category)} &rsaquo; ${escapeHtml(proj.title)}</div>
+      <div class="detail-breadcrumb">${escapeHtml(proj.category)} &rsaquo; ${escapeHtml(proj.title)}</div>
       <div class="detail-header">
         <h2 id="detail-title">${escapeHtml(proj.title)}</h2>
       </div>
@@ -1812,8 +2593,8 @@
           <div class="detail-media-stage" id="detail-stage">
             ${
               first.type === 'video'
-                ? `<video src="${first.url}" controls autoplay loop playsinline></video>`
-                : `<img src="${first.url}" alt="${escapeHtml(proj.title)}" />`
+                ? `<video src="${escapeHtml(first.url)}" controls autoplay loop playsinline></video>`
+                : `<img src="${escapeHtml(first.url)}" alt="${escapeHtml(proj.title)}" />`
             }
           </div>
 
@@ -1824,8 +2605,8 @@
                 <div class="strip-item ${idx === 0 ? 'active' : ''}" data-idx="${idx}">
                   ${
                     m.type === 'video'
-                      ? `<video src="${m.url}" muted preload="metadata"></video><span class="thumb-play-dot">▶</span>`
-                      : `<img src="${m.url}" alt="Media ${idx + 1}" />`
+                      ? `<video src="${escapeHtml(m.url)}" muted preload="metadata"></video><span class="thumb-play-dot">▶</span>`
+                      : `<img src="${escapeHtml(m.url)}" alt="Media ${idx + 1}" />`
                   }
                 </div>
               `
@@ -1854,12 +2635,12 @@
                               <div class="file-size">${formatBytes(f.size)}</div>
                             </div>
                           </div>
-                          <button type="button" class="btn-secondary btn-download-file" data-file-idx="${i}">Download</button>
+                          <button type="button" class="btn-secondary btn-download-file" data-file-idx="${i}">${escapeHtml(t('downloadBtn'))}</button>
                         </div>
                       `
                       )
                       .join('')
-                  : '<p class="meta-pill">No downloadable files attached yet. Click "Edit Project" to upload files.</p>'
+                  : '<p class="meta-pill">No downloadable files attached yet.</p>'
               }
             </div>
           </div>
@@ -1867,7 +2648,7 @@
 
         <aside class="detail-sidebar">
           <div class="sidebar-cover">
-            <img src="${cover}" alt="${escapeHtml(proj.title)}" />
+            <img src="${escapeHtml(cover)}" alt="${escapeHtml(proj.title)}" />
           </div>
           <p class="featured-caption">${escapeHtml(proj.caption)}</p>
           <div class="tag-row">${renderTagsHtml(proj.tags)}</div>
@@ -1882,16 +2663,20 @@
           </div>
 
           <div class="sidebar-actions">
-            <button type="button" class="btn-fav-inline ${fav ? 'favorited' : ''}" id="btn-detail-fav">${fav ? '♥ Saved in Favorites' : '♡ Add to Favorites'}</button>
+            <button type="button" class="btn-fav-inline ${fav ? 'favorited' : ''}" id="btn-detail-fav">${fav ? `♥ ${escapeHtml(t('savedBtn'))}` : `♡ ${escapeHtml(t('saveBtn'))}`}</button>
             ${
               files.length
-                ? `<button type="button" class="btn-steam-green" id="btn-download-all">Download All Files (${files.length})</button>`
+                ? `<button type="button" class="btn-primary" id="btn-download-all">Download All (${files.length})</button>`
                 : ''
             }
-            <div class="sidebar-actions-row">
-              <button type="button" class="btn-secondary" id="btn-edit-project">Edit Project</button>
-              <button type="button" class="btn-danger" id="btn-delete-project">Delete</button>
-            </div>
+            ${
+              editable
+                ? `<div class="sidebar-actions-row">
+                     <button type="button" class="btn-secondary" id="btn-edit-project">Edit Project</button>
+                     <button type="button" class="btn-danger" id="btn-delete-project">Delete</button>
+                   </div>`
+                : ''
+            }
           </div>
         </aside>
       </div>
@@ -1906,8 +2691,8 @@
         el.classList.add('active');
         detailStage.innerHTML =
           item.type === 'video'
-            ? `<video src="${item.url}" controls autoplay loop playsinline></video>`
-            : `<img src="${item.url}" alt="${escapeHtml(proj.title)}" />`;
+            ? `<video src="${escapeHtml(item.url)}" controls autoplay loop playsinline></video>`
+            : `<img src="${escapeHtml(item.url)}" alt="${escapeHtml(proj.title)}" />`;
       });
     });
 
@@ -1929,21 +2714,31 @@
       const favBtn = document.getElementById('btn-detail-fav');
       if (favBtn) {
         favBtn.classList.toggle('favorited', nextFav);
-        favBtn.textContent = nextFav ? '♥ Saved in Favorites' : '♡ Add to Favorites';
+        favBtn.textContent = nextFav ? `♥ ${t('savedBtn')}` : `♡ ${t('saveBtn')}`;
       }
     });
 
-    document.getElementById('btn-edit-project').addEventListener('click', () => {
-      closeDetailModal();
-      openPublishModal(proj);
-    });
+    if (editable) {
+      document.getElementById('btn-edit-project').addEventListener('click', () => {
+        if (!canEditProject(proj)) {
+          showToast(t('errPermissionDenied'));
+          return;
+        }
+        closeDetailModal();
+        openPublishModal(proj);
+      });
 
-    document.getElementById('btn-delete-project').addEventListener('click', async () => {
-      await db.deleteProject(proj.id);
-      projects = projects.filter((p) => p.id !== proj.id);
-      closeDetailModal();
-      refreshAll();
-    });
+      document.getElementById('btn-delete-project').addEventListener('click', async () => {
+        if (!canEditProject(proj)) {
+          showToast(t('errPermissionDenied'));
+          return;
+        }
+        await db.deleteProject(proj.id);
+        projects = projects.filter((p) => p.id !== proj.id);
+        closeDetailModal();
+        refreshAll();
+      });
+    }
 
     detailModal.hidden = false;
   }
@@ -1954,11 +2749,16 @@
     if (vid) vid.pause();
   }
 
-  // ==================== PUBLISH / EDIT MODAL ====================
+  // ==================== PUBLISH / EDIT MODAL (WITH UPLOAD VALIDATION) ====================
   function openPublishModal(existing = null) {
+    if (existing && !canEditProject(existing)) {
+      showToast(t('errPermissionDenied'));
+      return;
+    }
     publishForm.reset();
+    publishError.hidden = true;
     formId.value = existing ? existing.id : '';
-    publishHeading.textContent = existing ? `Edit "${existing.title}"` : 'Publish Project to Showcase';
+    publishHeading.textContent = existing ? `Edit "${existing.title}"` : t('publishModalTitle');
 
     if (existing) {
       formTitle.value = existing.title || '';
@@ -1987,23 +2787,76 @@
   }
 
   formCover.addEventListener('change', () => {
-    coverStatus.textContent = formCover.files[0] ? `Selected: ${formCover.files[0].name}` : 'Optional';
+    const f = formCover.files && formCover.files[0];
+    if (!f) { coverStatus.textContent = 'Optional'; return; }
+    if (!f.type.startsWith('image/') || f.size > MAX_IMAGE_BYTES) {
+      coverStatus.textContent = t('errInvalidFileType');
+      formCover.value = '';
+      return;
+    }
+    coverStatus.textContent = `Selected: ${f.name} (${formatBytes(f.size)})`;
   });
+
   formVideo.addEventListener('change', () => {
-    const f = formVideo.files[0];
-    videoStatus.textContent = f ? `Selected: ${f.name} (${formatBytes(f.size)})` : 'No video selected';
+    const f = formVideo.files && formVideo.files[0];
+    if (!f) { videoStatus.textContent = 'No video selected'; return; }
+    if (!f.type.startsWith('video/') || f.size > MAX_VIDEO_BYTES) {
+      videoStatus.textContent = t('errFileTooLarge');
+      formVideo.value = '';
+      return;
+    }
+    videoStatus.textContent = `Selected: ${f.name} (${formatBytes(f.size)})`;
   });
+
   formGallery.addEventListener('change', () => {
-    galleryStatus.textContent = `${formGallery.files.length} screenshot(s) selected`;
+    const list = Array.from(formGallery.files || []);
+    const invalid = list.some((f) => !f.type.startsWith('image/') || f.size > MAX_IMAGE_BYTES);
+    if (invalid) {
+      galleryStatus.textContent = t('errInvalidFileType');
+      formGallery.value = '';
+      return;
+    }
+    galleryStatus.textContent = `${list.length} screenshot(s) selected`;
   });
+
   formFiles.addEventListener('change', () => {
-    filesStatus.textContent = `${formFiles.files.length} file(s) selected`;
+    const list = Array.from(formFiles.files || []);
+    const tooBig = list.some((f) => f.size > MAX_FILE_BYTES);
+    if (tooBig) {
+      filesStatus.textContent = t('errFileTooLarge');
+      formFiles.value = '';
+      return;
+    }
+    filesStatus.textContent = `${list.length} file(s) selected`;
   });
 
   publishForm.addEventListener('submit', async (e) => {
     e.preventDefault();
+    publishError.hidden = true;
     const editingId = formId.value;
     const existing = editingId ? projects.find((p) => p.id === editingId) : null;
+
+    if (existing && !canEditProject(existing)) {
+      publishError.textContent = t('errPermissionDenied');
+      publishError.hidden = false;
+      return;
+    }
+
+    const newCoverFile = formCover.files[0] || null;
+    const newVideoFile = formVideo.files[0] || null;
+    const newGalleryFiles = Array.from(formGallery.files || []);
+    const rawFiles = Array.from(formFiles.files || []);
+
+    if (
+      (newCoverFile && (!newCoverFile.type.startsWith('image/') || newCoverFile.size > MAX_IMAGE_BYTES)) ||
+      (newVideoFile && (!newVideoFile.type.startsWith('video/') || newVideoFile.size > MAX_VIDEO_BYTES)) ||
+      newGalleryFiles.some((f) => !f.type.startsWith('image/') || f.size > MAX_IMAGE_BYTES) ||
+      rawFiles.some((f) => f.size > MAX_FILE_BYTES)
+    ) {
+      publishError.textContent = t('errFileTooLarge');
+      publishError.hidden = false;
+      return;
+    }
 
     const title = formTitle.value.trim();
     const version = formVersion.value.trim() || 'v1.0.0';
@@ -2013,10 +2866,7 @@
     const bio = formBio.value.trim();
     const featured = formFeatured.checked;
 
-    const newCoverFile = formCover.files[0] || null;
-    const newVideoFile = formVideo.files[0] || null;
-    const newGalleryFiles = Array.from(formGallery.files || []);
-    const newUploadFiles = Array.from(formFiles.files || []).map((f) => ({
+    const newUploadFiles = rawFiles.map((f) => ({
       name: f.name,
       size: f.size,
       type: f.type || 'application/octet-stream',
@@ -2070,17 +2920,19 @@
   function refreshAll() {
     updateCounts();
     renderHeaderUser();
+    renderNotifications();
     renderFeatured();
     renderGrid();
+    if (currentView === 'feed') renderFeed();
     if (currentView === 'downloads') renderDownloads();
     if (currentView === 'favorites') renderFavorites();
     if (currentView === 'account') renderAccountPage();
   }
 
-  // Filter & Modal events
+  // Filters & Modals
   categoryTabs.forEach((tab) => {
     tab.addEventListener('click', () => {
-      categoryTabs.forEach((t) => t.classList.remove('active'));
+      categoryTabs.forEach((tEl) => tEl.classList.remove('active'));
       tab.classList.add('active');
       activeCategory = tab.dataset.cat;
       renderGrid();
@@ -2090,6 +2942,7 @@
   searchInput.addEventListener('input', (e) => {
     searchQuery = e.target.value;
     if (currentView === 'downloads') renderDownloads();
+    else if (currentView === 'feed') renderFeed();
     else renderGrid();
   });
 
@@ -2119,25 +2972,45 @@
     if (e.target === publishModal) closePublishModal();
   });
 
-  // Boot: Instant Login Screen (Zero Delay) OR Eye Intro -> Homepage when authenticated
+  // ==================== BOOT ====================
   async function boot() {
+    setLanguage(getLanguage());
+    applyTranslationsToDom();
+
     try {
-      const [loadedProjects, loadedUsers, loadedFeedback, loadedConfig] = await Promise.all([
+      const [
+        loadedProjects,
+        loadedUsers,
+        loadedFeedback,
+        loadedConfig,
+        loadedFollows,
+        loadedLikes,
+        loadedComments,
+        loadedNotifications,
+      ] = await Promise.all([
         db.getAllProjects(),
         db.getAllUsers(),
         db.getAllFeedback(),
         db.getAdminConfig(),
+        db.getAllFollows(),
+        db.getAllLikes(),
+        db.getAllComments(),
+        db.getAllNotifications(),
       ]);
+
       projects = loadedProjects;
       users = loadedUsers;
       feedbackList = loadedFeedback;
       adminConfig = loadedConfig;
+      follows = loadedFollows;
+      likes = loadedLikes;
+      comments = loadedComments;
+      notifications = loadedNotifications;
 
       const savedUid = safeStorageGet(SESSION_KEY);
       const matchedUser = savedUid ? users.find((u) => u.id === savedUid) : null;
 
       if (!matchedUser) {
-        // Show login screen immediately with zero delay
         refreshAll();
         showAuthOverlay('login');
         return;
@@ -2145,6 +3018,8 @@
 
       currentUser = matchedUser;
       applyUserPreferences(matchedUser);
+      chatMessages = await db.getChatHistory(matchedUser.id);
+      renderChatMessages();
       refreshAll();
       hideAuthOverlay();
 
