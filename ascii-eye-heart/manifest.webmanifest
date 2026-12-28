@@ -1,0 +1,17 @@
+{
+  "name": "IRISVAULT — Project Showcase & Creator Hub",
+  "short_name": "IRISVAULT",
+  "description": "Eye-themed Steam-style project showcase with file uploads, video previews, AI theme designer, and multi-user accounts.",
+  "start_url": "./index.html",
+  "display": "standalone",
+  "background_color": "#171d25",
+  "theme_color": "#1b2838",
+  "icons": [
+    {
+      "src": "data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 128 128'%3E%3Crect width='128' height='128' rx='26' fill='%23171d25'/%3E%3Cpath d='M14 64 C34 30, 94 30, 114 64 C94 98, 34 98, 14 64 Z' fill='%23dce6f0' stroke='%2366c0f4' stroke-width='4'/%3E%3Ccircle cx='64' cy='64' r='22' fill='%23287a94'/%3E%3Ccircle cx='64' cy='64' r='12' fill='%23d4983e'/%3E%3Ccircle cx='64' cy='64' r='8' fill='%23080b10'/%3E%3Ccircle cx='58' cy='58' r='4' fill='%23ffffff'/%3E%3C/svg%3E",
+      "sizes": "128x128",
+      "type": "image/svg+xml",
+      "purpose": "any maskable"
+    }
+  ]
+}
