@@ -1273,7 +1273,9 @@
     setAvatarStatus.textContent = currentUser.avatarBlob ? 'Custom avatar active' : 'Optional custom photo';
 
     const s = currentUser.settings || {};
-    setSiteTheme.value = s.siteTheme || 'steam-slate';
+    const customOpt = setSiteTheme.querySelector('option[value="custom-ai"]');
+    if (customOpt) customOpt.hidden = !s.customTheme;
+    setSiteTheme.value = s.customTheme ? 'custom-ai' : (s.siteTheme || 'steam-slate');
     setEyeTheme.value = s.eyeTheme || 'ocean-gold';
     setGazeEnabled.checked = s.gazeEnabled !== false;
     setPlayIntro.checked = s.playIntro !== false;

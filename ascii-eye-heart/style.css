@@ -1871,12 +1871,59 @@ html[data-site-theme="nordic-daylight"] .modal-panel {
   background: #ffffff;
 }
 
+html[data-site-theme="nordic-daylight"] .field,
+html[data-site-theme="nordic-daylight"] .field span,
+html[data-site-theme="nordic-daylight"] .checkbox-row,
+html[data-site-theme="nordic-daylight"] .account-bio,
+html[data-site-theme="nordic-daylight"] .page-banner p,
+html[data-site-theme="nordic-daylight"] .card-caption,
+html[data-site-theme="nordic-daylight"] .file-name,
+html[data-site-theme="nordic-daylight"] .stat-pill strong,
+html[data-site-theme="nordic-daylight"] .dd-item,
+html[data-site-theme="nordic-daylight"] .dropdown-head strong {
+  color: #1e293b;
+}
+
+html[data-site-theme="nordic-daylight"] .nav-link,
+html[data-site-theme="nordic-daylight"] .cat-tab {
+  color: #475569;
+}
+
+html[data-site-theme="nordic-daylight"] .cat-tab.active,
+html[data-site-theme="nordic-daylight"] .nav-link.active {
+  background: #dbeafe;
+  color: #1d4ed8;
+}
+
+html[data-site-theme="nordic-daylight"] .nav-count {
+  background: #dbeafe;
+  color: #1e40af;
+}
+
+html[data-site-theme="nordic-daylight"] .stat-pill,
+html[data-site-theme="nordic-daylight"] .upload-box,
+html[data-site-theme="nordic-daylight"] .verify-status-row,
+html[data-site-theme="nordic-daylight"] .sidebar-meta-table,
+html[data-site-theme="nordic-daylight"] .file-row,
+html[data-site-theme="nordic-daylight"] .user-card,
+html[data-site-theme="nordic-daylight"] .ai-result-box,
+html[data-site-theme="nordic-daylight"] .user-dropdown {
+  background: #f1f5f9;
+  border-color: #cbd5e1;
+}
+
+html[data-site-theme="nordic-daylight"] .downloads-table th {
+  background: #e2e8f0;
+  color: #1e40af;
+}
+
 html[data-site-theme="nordic-daylight"] .field input,
 html[data-site-theme="nordic-daylight"] .field select,
 html[data-site-theme="nordic-daylight"] .field textarea,
 html[data-site-theme="nordic-daylight"] .search-box {
-  background: #f1f5f9;
+  background: #f8fafc;
   color: #0f172a;
+  border-color: #cbd5e1;
 }
 
 html[data-site-theme="nordic-daylight"] .btn-bgm,
@@ -1885,6 +1932,7 @@ html[data-site-theme="nordic-daylight"] .user-pill,
 html[data-site-theme="nordic-daylight"] .btn-secondary {
   background: #e2e8f0;
   color: #0f172a;
+  border-color: #cbd5e1;
 }
 
 @media (max-width: 900px) {
